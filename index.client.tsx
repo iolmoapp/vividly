@@ -77,9 +77,14 @@ function watchSettings(client: PluginClientContext, changed: () => void): () => 
 
 const NudgeRow = () => null;
 
+// Mirrors assets/icon.png (three stacked rounded activity bars + checkmark) as a crisp 24x24 currentColor icon.
+const VIVIDLY_ICON = {
+  svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="3.5" y1="6" x2="20.5" y2="6"/><line x1="3.5" y1="12" x2="13" y2="12"/><path d="M16.5 12.2 18.2 13.9 21.3 10.3" stroke-width="2.1"/><line x1="3.5" y1="18" x2="16.8" y2="18"/></svg>',
+};
+
 /** 0.11.0：侧边栏入口。label 省略，随注册标题走（语言切换时由 i18n.localized 重挂）。 */
 function SettingsSidebarItem({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  return <SidebarRow icon="Activity" active={currentScreen?.screenId === "settings"} onPress={() => openScreen({ screenId: "settings" })} />;
+  return <SidebarRow icon={VIVIDLY_ICON} active={currentScreen?.screenId === "settings"} onPress={() => openScreen({ screenId: "settings" })} />;
 }
 
 export default function contribute(client: PluginClientContext) {
@@ -95,7 +100,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({
     id: "display",
     title: t("boot.name"),
-    icon: "Palette",
+    icon: VIVIDLY_ICON,
     Component: ActivitySettings,
   });
   // 0.11.0：侧边栏与命令面板的第二个设置入口，指向同一份设置面。screen 只注册一次、标题用函数随语言变
@@ -112,7 +117,7 @@ export default function contribute(client: PluginClientContext) {
     const stopCommand = client.addCommandCenterItem({
       id: "open-settings",
       title: t("boot.openSettings"),
-      icon: "Palette",
+      icon: VIVIDLY_ICON,
       keywords: [t("boot.name")],
       context: "global",
       onSelect({ openScreen }) {

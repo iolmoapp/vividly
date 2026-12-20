@@ -1,6 +1,6 @@
 {
   "name": "vividly",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Color-coded, folding, timed activity rows for Paseo agent chats with three display modes, mode-aware error surfacing, custom hex colors, and Forkly-safe summaries.",
   "license": "MIT",
   "private": true,
