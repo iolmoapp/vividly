@@ -1,0 +1,51 @@
+{
+  "name": "vividly",
+  "version": "1.0.0",
+  "description": "Color-coded, folding, timed activity rows for Paseo agent chats with three display modes, mode-aware error surfacing, custom hex colors, and Forkly-safe summaries.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iolmoapp/vividly.git"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "LICENSE",
+    "NOTICE",
+    "assets/",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "lint": "oxlint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:chunks": "node scripts/build-client-chunks.mjs",
+    "check": "npm run build:chunks -- --check"
+  },
+  "dependencies": {
+    "@getpaseo/protocol": "0.21.6",
+    "prismjs": "^1.30.0"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.21.6",
+    "@getpaseo/plugin": "0.21.6",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^22.0.0",
+    "@types/prismjs": "^1.26.6",
+    "@types/react": "~19.2.0",
+    "esbuild": "^0.25.0",
+    "oxlint": "1.61.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.6",
+    "zod": "^4.4.3"
+  }
+}

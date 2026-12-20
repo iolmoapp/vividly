@@ -1,0 +1,80 @@
+import { createLocaleService } from "./server/i18n-server";
+import { BUILTIN_CATALOGS } from "./server/locales";
+import { getUiChunk } from "./server/ui-chunk";
+import { getClientChunk } from "./shared/ui-chunk";
+import { handleChildSummary } from "./server/child-summary";
+import { childSummaryRpc } from "./shared/child-summary";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { forgetAgentTurns, handleFoldIndex, noteAgentClosed, noteTurnStarted, turnName } from "./server/fold-index.js";
+import { createProviderBases } from "./server/provider-base.js";
+import { handleReadImage } from "./server/read-image.js";
+import { handleTurnPrompt } from "./server/turn-prompt.js";
+import { createTurnUsage } from "./server/turn-usage.js";
+import { createUsageFeed, openUsageFeed, type FeedApi } from "./server/usage-feed.js";
+import { foldIndexRpc } from "./shared/fold-index.js";
+import { turnPromptRpc } from "./shared/prompt-pin.js";
+import { readImageRpc } from "./shared/read-image.js";
+import { activitySettings } from "./shared/settings";
+
+type ServerApi = Parameters<Parameters<PluginServerContext["handle"]>[1]>[1]["paseo"];
+
+export default function contribute(server: PluginServerContext) {
+  const locales = createLocaleService(server, { pluginId: "vividly", builtins: BUILTIN_CATALOGS });
+  // 0.8.0: turn tokens (server/turn-usage.ts). The plugin server's API comes with each hook and handler call.
+  let api: ServerApi | null = null;
+  const see = (paseo: ServerApi | undefined) => {
+    if (paseo) api = paseo;
+  };
+  const feed = createUsageFeed({
+    open: (events) => (api ? openUsageFeed(api as unknown as FeedApi, events) : null),
+    onUpdate: (payload) => usage.feedUpdate(payload),
+    onGap: () => usage.feedGap(),
+  });
+  const usage = createTurnUsage({
+    base: createProviderBases(),
+    refresh: async (agentId) => {
+      const result = api ? await api.agents.ref(agentId).refresh() : null;
+      return (result?.agent as { lastUsage?: unknown } | undefined) ?? null;
+    },
+    feed,
+    turnName: (agentId, turnId) => turnName(agentId, turnId),
+  });
+  server.handle(getClientChunk, getUiChunk);
+  server.registerSettings(activitySettings);
+  server.handle(childSummaryRpc, handleChildSummary);
+  server.handle(readImageRpc, (input, context) => handleReadImage(input, context));
+  // 本地补丁：折叠用的时间线索引（只回传位置、种类、状态和类别）。0.8.0：另带改动行数、退出码和本轮 Token。
+  server.handle(foldIndexRpc, (input, context) => {
+    see(context.paseo);
+    return handleFoldIndex(input, context, usage);
+  });
+  // 0.6.0：钉在最新一段活动上方的提问（只回传那条用户消息的文字）。
+  server.handle(turnPromptRpc, (input, context) => handleTurnPrompt(input, context));
+  // 本地补丁（0.3.0-local.3）：记下每一轮的开始，计时不再跨轮（自主轮没有用户消息可作开始）。0.8.0：本轮 Token 也从这里起算。
+  const stopTurns = server.addHook("agent.turn.before", async (event, context) => {
+    see(context?.paseo);
+    noteTurnStarted(event.agent.id, event.turnId);
+    void usage.turnStarted(event.agent.id, event.agent.provider, event.turnId).catch(() => undefined);
+  });
+  const stopEnded = server.addHook("agent.turn.after", async (event, context) => {
+    see(context?.paseo);
+    usage.turnEnded(event.agent.id, event.turnId);
+  });
+  const stopClosed = server.addHook("agent.close.after", async (event) => {
+    noteAgentClosed(event.agent.id);
+    usage.closed(event.agent.id);
+  });
+  const stopArchived = server.addHook("agent.archive.after", async (event) => {
+    forgetAgentTurns(event.agent.id);
+    usage.forget(event.agent.id);
+  });
+  return () => {
+    locales.dispose();
+    stopTurns();
+    stopEnded();
+    stopClosed();
+    stopArchived();
+    usage.dispose();
+    feed.dispose();
+  };
+}

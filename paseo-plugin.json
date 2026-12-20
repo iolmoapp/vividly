@@ -1,0 +1,31 @@
+{
+  "id": "vividly",
+  "name": "Vividly",
+  "description": "Color-coded, folding, timed activity rows for Paseo agent chats with three display modes, mode-aware error surfacing, custom hex colors, and Forkly-safe summaries.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/hero.png",
+    "assets/modes.png",
+    "assets/settings.png",
+    "assets/platforms.png"
+  ],
+  "requirements": {
+    "paseo": ">=0.21.6"
+  },
+  "build": [
+    [
+      "npm",
+      "ci",
+      "--omit=dev",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund"
+    ]
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "Vividly",
+      "description": "为 Paseo Agent 对话提供彩色分类、可折叠、带耗时的活动行：支持三种显示模式、按模式自适应的错误展示、十六进制自定义配色，以及兼容 Forkly 的独立折叠摘要。"
+    }
+  }
+}
