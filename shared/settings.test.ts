@@ -131,20 +131,28 @@ describe("activity settings", () => {
     expect(activitySettings.schema.safeParse({ density: "huge" }).success).toBe(false);
   });
 
-  it("hands Chat display, live-latest, error, and todo switches to the fold runtime (always scope all)", () => {
-    expect(foldFromValues({})).toEqual({ enabled: true, chatDisplay: "collapse_turns", showLatestLive: false, autoExpandErrors: false, foldTodos: true, scope: "all" });
-    expect(foldFromValues({ chatDisplay: "collapse_tool_calls", thoughtTailFollow: true, autoExpandErrors: true, foldTodos: false, takeover: "reasoning" })).toEqual({
+  it("hands Chat display, live-latest, error, todo and cross-reply switches to the fold runtime (always scope all)", () => {
+    expect(foldFromValues({})).toEqual({ enabled: true, chatDisplay: "collapse_turns", showLatestLive: false, autoExpandErrors: false, foldTodos: true, foldAcrossReplies: true, scope: "all" });
+    expect(foldFromValues({ chatDisplay: "collapse_tool_calls", thoughtTailFollow: true, autoExpandErrors: true, foldTodos: false, foldAcrossReplies: false, takeover: "reasoning" })).toEqual({
       enabled: true,
       chatDisplay: "collapse_tool_calls",
       showLatestLive: true,
       autoExpandErrors: true,
       foldTodos: false,
+      foldAcrossReplies: false,
       scope: "all",
     });
     expect(foldFromValues({ chatDisplay: "invalid" })).toBeNull();
     expect(foldFromValues({ fold: "yes" })).toBeNull();
     expect(foldFromValues({ autoExpandErrors: "yes" })).toBeNull();
     expect(foldFromValues({ foldTodos: "yes" })).toBeNull();
+    expect(foldFromValues({ foldAcrossReplies: "yes" })).toBeNull();
+  });
+
+  it("defaults folding across reply paragraphs on and accepts it stored", () => {
+    expect(activitySettings.schema.parse({}).foldAcrossReplies).toBe(true);
+    expect(activitySettings.schema.parse({ foldAcrossReplies: false }).foldAcrossReplies).toBe(false);
+    expect(activitySettings.schema.safeParse({ foldAcrossReplies: "yes" }).success).toBe(false);
   });
 
   it("keeps finished rows at full strength by default, also for settings stored before 0.11.0", () => {

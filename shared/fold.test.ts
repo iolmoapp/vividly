@@ -97,9 +97,19 @@ describe("fold keys", () => {
 });
 
 describe("planFolds: finished segments", () => {
-  it("splits at text, messages and cards, and folds each finished run into its first row", () => {
+  it("merges runs separated by replies into one summary by default, and splits at text, messages and cards when foldAcrossReplies is off", () => {
     const rows = [boundary(1, "user_message"), think(2), tool(3, "completed", "read"), tool(4), boundary(5), tool(6), tool(7, "completed", "edit"), tool(8), boundary(9, "todo")];
-    const { roles, segments } = planFolds(rows, options());
+    const merged = planFolds(rows, options());
+    expect(kinds(merged.roles, rows)).toEqual(["|", "fold", "hide", "hide", "|", "hide", "hide", "hide", "|"]);
+    expect(merged.segments.map((segment) => [segment.id, segment.mode, segment.sealed])).toEqual([["2", "done", true]]);
+    expect(summaryOf(merged.roles, rows[1]!)).toEqual({
+      segment: "2", anchor: rows[1]!.key, mode: "done", expanded: false, steps: 6, hidden: 6,
+      counts: [["shell", 3], ["think", 1], ["read", 1], ["edit", 1]], failed: 0, canceled: 0, durationMs: 7000,
+      files: 0, added: 0, removed: 0, uncounted: 0, changed: [], fails: [], turn: null, lastOfTurn: false,
+    });
+
+    const split = planFolds(rows, options({ foldAcrossReplies: false }));
+    const { roles, segments } = split;
     expect(kinds(roles, rows)).toEqual(["|", "fold", "hide", "hide", "|", "fold", "hide", "hide", "|"]);
     expect(segments.map((segment) => [segment.id, segment.mode, segment.sealed])).toEqual([["2", "done", true], ["6", "done", true]]);
     expect(summaryOf(roles, rows[1]!)).toEqual({
@@ -108,6 +118,43 @@ describe("planFolds: finished segments", () => {
       files: 0, added: 0, removed: 0, uncounted: 0, changed: [], fails: [], turn: null, lastOfTurn: false,
     });
     expect(summaryOf(roles, rows[5]!).counts).toEqual([["shell", 2], ["edit", 1]]);
+  });
+
+  it("folds thinking, tools and task updates across reply paragraphs of one turn, splitting only at real boundaries", () => {
+    const rows = [
+      boundary(1, "user_message"),
+      think(2),
+      boundary(3, "assistant_message"),
+      tool(4, "completed", "read"),
+      boundary(5, "assistant_message"),
+      tool(6, "completed", "edit"),
+      boundary(7, "assistant_message"),
+    ];
+    const plan = planFolds(rows, options());
+    expect(kinds(plan.roles, rows)).toEqual(["|", "fold", "|", "hide", "|", "hide", "|"]);
+    expect(plan.segments.map((segment) => [segment.id, segment.mode, segment.sealed])).toEqual([["2", "done", true]]);
+    expect(summaryOf(plan.roles, rows[1]!)).toMatchObject({
+      anchor: rows[1]!.key, steps: 3, hidden: 3, counts: [["think", 1], ["read", 1], ["edit", 1]],
+    });
+    // A user message still ends the run (two segments), and its steps stay in the first summary's place.
+    const splitRows = [boundary(1, "user_message"), tool(2), tool(3), boundary(4, "user_message"), tool(5), tool(6), boundary(7)];
+    const split = planFolds(splitRows, options());
+    expect(kinds(split.roles, splitRows)).toEqual(["|", "fold", "hide", "|", "fold", "hide", "|"]);
+    expect(split.segments.map((segment) => segment.id)).toEqual(["2", "5"]);
+    expect(summaryOf(split.roles, splitRows[1]!).steps).toBe(2);
+    expect(summaryOf(split.roles, splitRows[4]!).steps).toBe(2);
+    // A new turn starts a new segment even when replies sit in between.
+    const turns = [
+      { ...tool(1), turn: "t1" }, { ...tool(2), turn: "t1" }, { ...boundary(3), turn: "t1" },
+      { ...tool(4), turn: "t2" }, { ...tool(5), turn: "t2" }, { ...boundary(6), turn: "t2" },
+    ];
+    const byTurn = planFolds(turns, options());
+    expect(byTurn.segments.map((segment) => segment.id)).toEqual(["1", "4"]);
+    expect(summaryOf(byTurn.roles, turns[0]!).steps).toBe(2);
+    expect(summaryOf(byTurn.roles, turns[3]!).steps).toBe(2);
+    // A reply after a running run still pre-folds it ahead while the agent reports running.
+    const sealed = [boundary(1, "user_message"), tool(2), tool(3), boundary(4)];
+    expect(kinds(planFolds(sealed, options({ agentRunning: true, present: () => false })).roles, sealed)).toEqual(["|", "hide", "fold", "|"]);
   });
 
   it("folds interleaved todo updates into one continuous summary by default, and splits when foldTodos is false", () => {
@@ -393,7 +440,7 @@ describe("planFolds: paged history", () => {
   const drawnAs = (row: IndexRow, summary: { segment: string; expanded: boolean; steps: number }) => (key: string) => key === row.key ? summary : undefined;
 
   it.each([false, true])("prefolds unseen bounded segments with hasOlder=%s", (hasOlder) => {
-    const rows = [boundary(1), think(2), tool(3), boundary(4), think(5), tool(6, "failed"), boundary(7)];
+    const rows = [boundary(1), think(2), tool(3), boundary(4, "user_message"), think(5), tool(6, "failed"), boundary(7)];
     const { roles } = planFolds(rows, options({ hasOlder, present: unseen }));
     // Both segments stay collapsed by default on their last row (Paseo draws it first).
     expect(kinds(roles, rows)).toEqual(["|", "hide", "fold", "|", "hide", "fold", "|"]);
@@ -660,14 +707,15 @@ describe("the turn a summary belongs to (0.8.0)", () => {
       { ...boundary(8, "user_message"), turn: "t2" }, tool(9, "completed", "shell", { turn: "t2" }), tool(10, "completed", "shell", { turn: "t2" }),
     ];
     const { roles } = planFolds(rows, options());
-    expect(summaryOf(roles, rows[1]!)).toMatchObject({ turn: "t1", lastOfTurn: false });
-    expect(summaryOf(roles, rows[4]!)).toMatchObject({ turn: "t1", lastOfTurn: true });
-    expect(summaryOf(roles, rows[8]!)).toMatchObject({ turn: "t2", lastOfTurn: true });
+    // Replies no longer split runs: turn t1's four steps share the single summary on its first step.
+    expect(summaryOf(roles, rows[1]!)).toMatchObject({ turn: "t1", lastOfTurn: true, steps: 4 });
+    expect(roles.get(rows[4]!.key!)).toEqual({ kind: "hide" });
+    expect(summaryOf(roles, rows[8]!)).toMatchObject({ turn: "t2", lastOfTurn: true, steps: 2 });
   });
 
   it("moves the tokens to the last folded run when the turn ends with a run too short to fold", () => {
     const rows = [
-      boundary(1, "user_message", 1000), tool(2, "completed", "read", { turn: "t1" }), tool(3, "completed", "shell", { turn: "t1" }), { ...boundary(4), turn: "t1" },
+      boundary(1, "user_message", 1000), tool(2, "completed", "read", { turn: "t1" }), tool(3, "completed", "shell", { turn: "t1" }), { ...boundary(4, "plan"), turn: "t1" },
       tool(5, "completed", "shell", { turn: "t1" }), { ...boundary(6), turn: "t1" },
     ];
     const { roles } = planFolds(rows, options());

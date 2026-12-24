@@ -534,6 +534,35 @@ describe("fold runtime", () => {
     expect(runtime.roleFor("t:a").kind).toBe("fold");
   });
 
+  it("folds thinking, tools and task updates across reply paragraphs by default and splits them when foldAcrossReplies is off", async () => {
+    const { clock, timeline, runtime, project } = setup();
+    timeline.setRunning(false);
+    timeline.append(user); // s1
+    timeline.append(shell("a")); // s2
+    timeline.append(shell("b")); // s3
+    timeline.append(text); // s4
+    timeline.append(shell("c")); // s5
+    timeline.append(shell("d")); // s6
+    timeline.append(text); // s7
+    for (const key of ["t:a", "t:b", "t:c", "t:d"]) runtime.markProjected(key, SHOW);
+    runtime.acquire("agent-1");
+    await clock.advance(0);
+    expect(project("t:a", "t:b", "t:c", "t:d")).toEqual({ "t:a": "fold", "t:b": "hide", "t:c": "hide", "t:d": "hide" });
+    expect(runtime.summaryFor("agent-1", "t:a")).toMatchObject({ steps: 4, hidden: 4 });
+    expect(runtime.settings().foldAcrossReplies).toBe(true);
+
+    runtime.setSettings({ foldAcrossReplies: false });
+    await clock.advance(0);
+    expect(project("t:a", "t:b", "t:c", "t:d")).toEqual({ "t:a": "fold", "t:b": "hide", "t:c": "fold", "t:d": "hide" });
+    expect(runtime.summaryFor("agent-1", "t:a")).toMatchObject({ steps: 2 });
+    expect(runtime.summaryFor("agent-1", "t:c")).toMatchObject({ steps: 2 });
+
+    runtime.setSettings({ foldAcrossReplies: true });
+    await clock.advance(0);
+    expect(runtime.roleFor("t:c")).toEqual({ kind: "hide" });
+    runtime.release("agent-1");
+  });
+
   it("keeps failed steps folded by default and shows only failed steps below the summary when autoExpandErrors is toggled on", async () => {
     const { clock, timeline, runtime, project, nudges } = setup();
     timeline.append(user);
@@ -1133,7 +1162,7 @@ describe("pinned question (0.6.0, grok-B2)", () => {
     const stop = runtime.subscribePin("agent-1", () => void (heard += 1));
     runtime.acquire("agent-1");
     await clock.advance(0);
-    expect(runtime.pin("agent-1")).toEqual({ key: "t:c", segment: String(c), fold: false, promptSeq: 1, sameTurn: false, turn: null });
+    expect(runtime.pin("agent-1")).toEqual({ key: "t:c", segment: "2", fold: false, promptSeq: 1, sameTurn: false, turn: null });
     expect(runtime.epoch("agent-1")).toBe("e1");
     expect(heard).toBe(1);
     // It appeared (the chat opened): no entrance.
@@ -1154,7 +1183,7 @@ describe("pinned question (0.6.0, grok-B2)", () => {
     const asked = clock.now();
     // Reads of a running Agent stay at least `pokeDelay` apart (0.6.0-local.5, the lazy release's fold traffic budget).
     await clock.advance(FOLD_TIMING.pokeDelay);
-    expect(runtime.pin("agent-1")).toMatchObject({ key: "t:d", segment: String(d), promptSeq: 1 });
+    expect(runtime.pin("agent-1")).toMatchObject({ key: "t:d", segment: "2", promptSeq: 1 });
     expect(heard).toBe(2);
     // Moved while you watch: the strip comes in with an entrance.
     expect(runtime.pinMovedAt("agent-1")).toBeGreaterThanOrEqual(asked);

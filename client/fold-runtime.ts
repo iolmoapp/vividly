@@ -2,7 +2,7 @@ import { planFolds, roleSignature, SHOW, structuralSignature, type DrawnSummary,
 import { estimateStarts } from "../shared/timing";
 import { indexRowFromWire, type FoldIndexInput, type FoldIndexOutput, type WireTurn, type WireTurnTokens } from "../shared/fold-index";
 import { promptPin, samePin, type PromptPin } from "../shared/prompt-pin";
-import { DEFAULT_CHAT_DISPLAY, DEFAULT_FOLD_TODOS, type ChatDisplay, type TakeoverScope } from "../shared/settings";
+import { DEFAULT_CHAT_DISPLAY, DEFAULT_FOLD_ACROSS_REPLIES, DEFAULT_FOLD_TODOS, type ChatDisplay, type TakeoverScope } from "../shared/settings";
 
 /**
  * 本地补丁：折叠的客户端状态，按 Agent 共享，不按行重复计算。
@@ -210,8 +210,8 @@ function sameChanges(left: IndexRow, right: IndexRow): boolean {
 
 export interface FoldRuntime {
   configure(deps: FoldDeps | null): void;
-  settings(): { enabled: boolean; chatDisplay: ChatDisplay; showLatestLive: boolean | undefined; autoExpandErrors: boolean; foldTodos: boolean; scope: TakeoverScope };
-  setSettings(next: { enabled?: boolean; chatDisplay?: ChatDisplay; showLatestLive?: boolean; autoExpandErrors?: boolean; foldTodos?: boolean; scope?: TakeoverScope }): void;
+  settings(): { enabled: boolean; chatDisplay: ChatDisplay; showLatestLive: boolean | undefined; autoExpandErrors: boolean; foldTodos: boolean; foldAcrossReplies: boolean; scope: TakeoverScope };
+  setSettings(next: { enabled?: boolean; chatDisplay?: ChatDisplay; showLatestLive?: boolean; autoExpandErrors?: boolean; foldTodos?: boolean; foldAcrossReplies?: boolean; scope?: TakeoverScope }): void;
   /** Transformer side (synchronous, runs while Paseo projects). */
   roleFor(key: string, live?: boolean): FoldRole;
   hasSeen(key: string): boolean;
@@ -294,6 +294,7 @@ export function createFoldRuntime(): FoldRuntime {
   let showLatestLive: boolean | undefined = undefined;
   let autoExpandErrors = false;
   let foldTodos = DEFAULT_FOLD_TODOS;
+  let foldAcrossReplies = DEFAULT_FOLD_ACROSS_REPLIES;
   let scope: TakeoverScope = "all";
   let activeCounter = 0;
   const agents = new Map<string, AgentFolds>();
@@ -819,6 +820,7 @@ export function createFoldRuntime(): FoldRuntime {
           ...(showLatestLive !== undefined ? { showLatestLive } : {}),
           autoExpandErrors,
           foldTodos,
+          foldAcrossReplies,
           agentRunning: agent.running ?? true,
           expanded: (segment) => expandedState.get(agent.agentId)?.get(expandKey(agent, segment)),
           present: (key) => seen.has(key),
@@ -946,7 +948,7 @@ export function createFoldRuntime(): FoldRuntime {
       deps = next;
     },
     settings() {
-      return { enabled, chatDisplay, showLatestLive, autoExpandErrors, foldTodos, scope };
+      return { enabled, chatDisplay, showLatestLive, autoExpandErrors, foldTodos, foldAcrossReplies, scope };
     },
     setSettings(next) {
       const nextEnabled = next.enabled ?? enabled;
@@ -954,6 +956,7 @@ export function createFoldRuntime(): FoldRuntime {
       const nextShowLatestLive = next.showLatestLive !== undefined ? next.showLatestLive : showLatestLive;
       const nextAutoExpandErrors = next.autoExpandErrors ?? autoExpandErrors;
       const nextFoldTodos = next.foldTodos ?? foldTodos;
+      const nextFoldAcrossReplies = next.foldAcrossReplies ?? foldAcrossReplies;
       const nextScope = next.scope ?? scope;
       if (
         nextEnabled === enabled &&
@@ -961,17 +964,31 @@ export function createFoldRuntime(): FoldRuntime {
         nextShowLatestLive === showLatestLive &&
         nextAutoExpandErrors === autoExpandErrors &&
         nextFoldTodos === foldTodos &&
+        nextFoldAcrossReplies === foldAcrossReplies &&
         nextScope === scope
       ) return;
       const displayChanged = nextChatDisplay !== chatDisplay;
+      const repliesChanged = nextFoldAcrossReplies !== foldAcrossReplies;
       enabled = nextEnabled;
       chatDisplay = nextChatDisplay;
       showLatestLive = nextShowLatestLive;
       autoExpandErrors = nextAutoExpandErrors;
       foldTodos = nextFoldTodos;
+      foldAcrossReplies = nextFoldAcrossReplies;
       scope = nextScope;
       if (displayChanged) expandedState.clear();
+      // Cross-reply folding changes what a segment spans: let its summary move to the first step (or split) afresh
+      // instead of holding the anchor an earlier segmentation was projected on.
+      let anchorsReset = false;
+      if (repliesChanged) {
+        for (const agent of agents.values()) {
+          if (agent.roles.size > 0) anchorsReset = true;
+          agent.drawnAnchors.clear();
+          for (const key of agent.roles.keys()) applied.delete(key);
+        }
+      }
       for (const agent of agents.values()) recompute(agent, "now");
+      if (anchorsReset) runtime.scheduleNudge("now");
     },
     roleFor(key, live = false) {
       const entry = effective.get(key);

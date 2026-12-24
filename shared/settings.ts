@@ -85,6 +85,7 @@ export type Density = z.output<typeof densitySchema>;
 export const DEFAULT_DENSITY: Density = "compact";
 export const DEFAULT_FOLD = true;
 export const DEFAULT_FOLD_TODOS = true;
+export const DEFAULT_FOLD_ACROSS_REPLIES = true;
 export const DEFAULT_AUTO_EXPAND_ERRORS = false;
 
 /**
@@ -154,6 +155,8 @@ export const activitySettings = defineSettings({
     fold: z.boolean().default(DEFAULT_FOLD),
     // On by default: include native todo/task-list updates inside folded step summaries instead of splitting runs.
     foldTodos: z.boolean().default(DEFAULT_FOLD_TODOS),
+    // On by default: merge thinking, tool and task steps separated by assistant reply paragraphs into one summary per turn.
+    foldAcrossReplies: z.boolean().default(DEFAULT_FOLD_ACROSS_REPLIES),
     // Off by default. On: in collapse_turns, show failed steps collapsed below the summary bar; in collapse_tool_calls, keep failed steps expanded.
     autoExpandErrors: z.boolean().default(DEFAULT_AUTO_EXPAND_ERRORS),
     density: densitySchema.default(DEFAULT_DENSITY),
@@ -188,6 +191,7 @@ export function foldFromValues(values: unknown): {
   showLatestLive: boolean;
   autoExpandErrors: boolean;
   foldTodos: boolean;
+  foldAcrossReplies: boolean;
   scope: TakeoverScope;
 } | null {
   const parsed = activitySettings.schema.safeParse(values ?? {});
@@ -198,6 +202,7 @@ export function foldFromValues(values: unknown): {
     showLatestLive: parsed.data.thoughtTailFollow,
     autoExpandErrors: parsed.data.autoExpandErrors,
     foldTodos: parsed.data.foldTodos,
+    foldAcrossReplies: parsed.data.foldAcrossReplies,
     scope: "all",
   };
 }

@@ -851,6 +851,8 @@
     "autoExpandErrorsHint": "Off (default): failed actions stay collapsed (and hidden behind summary bars in Collapse turns). On: in Collapse turns, show failed actions collapsed below the summary bar; in Collapse tool calls, keep failed actions expanded. Changes apply to all devices.",
     "foldTodos": "Fold task updates",
     "foldTodosHint": "On (default): include task list / todo updates inside folded step summaries instead of splitting runs; expanding restores native task rows. Off: keep task updates as standalone rows that split runs.",
+    "foldAcrossReplies": "Fold across reply paragraphs",
+    "foldAcrossRepliesHint": "On (default): thinking, tool and task steps separated by assistant reply paragraphs in one turn merge into a single folded summary on the first step, while replies stay in place. Off: each reply paragraph starts a new segment with its own summary.",
     "theSameRowHeightAnd": "The same row height and spacing as previous versions, with 10 px gaps.",
     "shorterRowsWith4Px": "Shorter rows with 4 px gaps, offsetting Paseo's 16 px spacing for plugin rows. About 20% more fits on a phone and 40% more on a desktop.",
     "standard": "Standard",
