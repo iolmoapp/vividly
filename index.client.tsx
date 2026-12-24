@@ -17,10 +17,11 @@ import { ColorfulReasoning, ColorfulToolCall, paletteFor } from "./client/activi
 import { TurnTimeRow } from "./client/turn-time";
 import { TURN_TIME_RENDERER_KIND, TURN_TIME_RENDERER_VERSION, turnTimeDataSchema } from "./shared/turn-time";
 import { FoldRow } from "./client/fold-row";
+import { TodoRow } from "./client/todo-row";
 import { configureFx } from "./client/fx";
 import { LoaderMark } from "./client/vivid";
 import { foldRuntime } from "./client/fold-runtime";
-import { BOUNDARY_ITEM_TYPES, configurePiNotices, observeBoundary, transformReasoning, transformToolCall } from "./client/transform";
+import { BOUNDARY_ITEM_TYPES, configurePiNotices, observeBoundary, transformReasoning, transformTodo, transformToolCall } from "./client/transform";
 import { isSettingsChange, setLiveTakeover, startTakeover, type TakeoverPart } from "./client/takeover";
 import { getReasoningBodySlotRegistry } from "./client/reasoning-slot";
 import { installColorfulFonts } from "./client/web";
@@ -32,10 +33,13 @@ import {
   foldItemDataSchema,
   REASONING_RENDERER_KIND,
   REASONING_RENDERER_VERSION,
+  TODO_RENDERER_KIND,
+  TODO_RENDERER_VERSION,
   TOOL_CALL_RENDERER_KIND,
   TOOL_CALL_RENDERER_VERSION,
   reasoningItemDataSchema,
   setPiNoticeReader,
+  todoItemDataSchema,
   toolCallItemDataSchema,
   type PiNoticeReader,
 } from "./shared/timeline";
@@ -151,6 +155,12 @@ export default function contribute(client: PluginClientContext) {
     schema: foldItemDataSchema,
     Component: FoldRow,
   });
+  client.addTimelineRenderer({
+    kind: TODO_RENDERER_KIND,
+    version: TODO_RENDERER_VERSION,
+    schema: todoItemDataSchema,
+    Component: TodoRow,
+  });
 
   // 本地补丁：折叠需要 Paseo 重新投影时，增删一个空渲染器——Paseo 会换一个新的组合转换函数，投影缓存随之失效
   // （与切换接管范围用的是同一个机制）。
@@ -186,6 +196,7 @@ export default function contribute(client: PluginClientContext) {
     // Reasoning is drawn in every scope but 「关闭」, so the boundary observers live with it.
     const removals = [
       client.addTimelineTransformer({ id: "reasoning", query: { itemType: "reasoning" }, transform: transformReasoning }),
+      client.addTimelineTransformer({ id: "todos", query: { itemType: "todo" }, transform: transformTodo }),
       ...BOUNDARY_ITEM_TYPES.map((itemType) =>
         client.addTimelineTransformer({ id: `fold-${itemType.replace(/_/g, "-")}`, query: { itemType }, transform: observeBoundary } as Parameters<typeof client.addTimelineTransformer>[0]),
       ),

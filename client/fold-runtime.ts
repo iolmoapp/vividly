@@ -2,7 +2,7 @@ import { planFolds, roleSignature, SHOW, structuralSignature, type DrawnSummary,
 import { estimateStarts } from "../shared/timing";
 import { indexRowFromWire, type FoldIndexInput, type FoldIndexOutput, type WireTurn, type WireTurnTokens } from "../shared/fold-index";
 import { promptPin, samePin, type PromptPin } from "../shared/prompt-pin";
-import { DEFAULT_CHAT_DISPLAY, type ChatDisplay, type TakeoverScope } from "../shared/settings";
+import { DEFAULT_CHAT_DISPLAY, DEFAULT_FOLD_TODOS, type ChatDisplay, type TakeoverScope } from "../shared/settings";
 
 /**
  * 本地补丁：折叠的客户端状态，按 Agent 共享，不按行重复计算。
@@ -210,8 +210,8 @@ function sameChanges(left: IndexRow, right: IndexRow): boolean {
 
 export interface FoldRuntime {
   configure(deps: FoldDeps | null): void;
-  settings(): { enabled: boolean; chatDisplay: ChatDisplay; showLatestLive: boolean | undefined; autoExpandErrors: boolean; scope: TakeoverScope };
-  setSettings(next: { enabled?: boolean; chatDisplay?: ChatDisplay; showLatestLive?: boolean; autoExpandErrors?: boolean; scope?: TakeoverScope }): void;
+  settings(): { enabled: boolean; chatDisplay: ChatDisplay; showLatestLive: boolean | undefined; autoExpandErrors: boolean; foldTodos: boolean; scope: TakeoverScope };
+  setSettings(next: { enabled?: boolean; chatDisplay?: ChatDisplay; showLatestLive?: boolean; autoExpandErrors?: boolean; foldTodos?: boolean; scope?: TakeoverScope }): void;
   /** Transformer side (synchronous, runs while Paseo projects). */
   roleFor(key: string, live?: boolean): FoldRole;
   hasSeen(key: string): boolean;
@@ -262,13 +262,17 @@ export interface FoldRuntime {
 const UNLOADED_LATEST: { loaded: boolean; key: string | null } = Object.freeze({ loaded: false, key: null });
 
 /** Most recent non-notice action key in a running agent's trailing segment (authoritative seq order). */
-function computeLatestRunningAction(agent: AgentFolds): string | null {
+function computeLatestRunningAction(agent: AgentFolds, foldTodos: boolean): string | null {
   if (!agent.loaded) return null;
   let lastAction: string | null = null;
   let lastRunning: string | null = null;
   for (let index = agent.rows.length - 1; index >= 0; index--) {
     const row = agent.rows[index]!;
     if (row.kind === "skip") continue;
+    if (row.kind === "todo") {
+      if (foldTodos) continue;
+      break;
+    }
     if (row.kind === "boundary") break;
     if (!row.key || row.notice) continue;
     if (row.kind === "tool" && row.status === "running" && lastRunning === null) {
@@ -289,6 +293,7 @@ export function createFoldRuntime(): FoldRuntime {
   let chatDisplay: ChatDisplay = DEFAULT_CHAT_DISPLAY;
   let showLatestLive: boolean | undefined = undefined;
   let autoExpandErrors = false;
+  let foldTodos = DEFAULT_FOLD_TODOS;
   let scope: TakeoverScope = "all";
   let activeCounter = 0;
   const agents = new Map<string, AgentFolds>();
@@ -813,6 +818,7 @@ export function createFoldRuntime(): FoldRuntime {
           chatDisplay,
           ...(showLatestLive !== undefined ? { showLatestLive } : {}),
           autoExpandErrors,
+          foldTodos,
           agentRunning: agent.running ?? true,
           expanded: (segment) => expandedState.get(agent.agentId)?.get(expandKey(agent, segment)),
           present: (key) => seen.has(key),
@@ -835,14 +841,14 @@ export function createFoldRuntime(): FoldRuntime {
       if (segment.inheritedExpansion !== undefined) writeExpanded(agent, segment.id, segment.inheritedExpansion);
     }
     agent.plan = plan;
-    const nextLatestKey = computeLatestRunningAction(agent);
+    const nextLatestKey = computeLatestRunningAction(agent, foldTodos);
     const latestChanged = agent.latestAction.loaded !== agent.loaded || agent.latestAction.key !== nextLatestKey;
     if (latestChanged) {
       agent.latestAction = { loaded: agent.loaded, key: nextLatestKey };
     }
     publishRoles(agent, plan.roles, priority, false, allowUrgent, latestChanged);
     // 0.6.0: the latest question goes above the newest segment's first drawn row; rows hear when it moves.
-    const pin = planScope ? promptPin(agent.rows, plan, { drawn: (key) => seen.has(key), hasOlder: agent.hasOlder }) : null;
+    const pin = planScope ? promptPin(agent.rows, plan, { drawn: (key) => seen.has(key), hasOlder: agent.hasOlder, foldTodos }) : null;
     if (!samePin(agent.pin, pin)) {
       agent.pinMovedAt = agent.pin && pin && agent.pin.key !== pin.key ? now() : 0;
       agent.pin = pin;
@@ -940,19 +946,21 @@ export function createFoldRuntime(): FoldRuntime {
       deps = next;
     },
     settings() {
-      return { enabled, chatDisplay, showLatestLive, autoExpandErrors, scope };
+      return { enabled, chatDisplay, showLatestLive, autoExpandErrors, foldTodos, scope };
     },
     setSettings(next) {
       const nextEnabled = next.enabled ?? enabled;
       const nextChatDisplay = next.chatDisplay ?? chatDisplay;
       const nextShowLatestLive = next.showLatestLive !== undefined ? next.showLatestLive : showLatestLive;
       const nextAutoExpandErrors = next.autoExpandErrors ?? autoExpandErrors;
+      const nextFoldTodos = next.foldTodos ?? foldTodos;
       const nextScope = next.scope ?? scope;
       if (
         nextEnabled === enabled &&
         nextChatDisplay === chatDisplay &&
         nextShowLatestLive === showLatestLive &&
         nextAutoExpandErrors === autoExpandErrors &&
+        nextFoldTodos === foldTodos &&
         nextScope === scope
       ) return;
       const displayChanged = nextChatDisplay !== chatDisplay;
@@ -960,6 +968,7 @@ export function createFoldRuntime(): FoldRuntime {
       chatDisplay = nextChatDisplay;
       showLatestLive = nextShowLatestLive;
       autoExpandErrors = nextAutoExpandErrors;
+      foldTodos = nextFoldTodos;
       scope = nextScope;
       if (displayChanged) expandedState.clear();
       for (const agent of agents.values()) recompute(agent, "now");

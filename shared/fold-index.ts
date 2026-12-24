@@ -2,7 +2,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import { MAX_CALL_FILES, toolChanges, toolExitCode, type CallChanges } from "./changes";
-import { reasoningKey, toolKey, type IndexRow, type StepStatus } from "./fold";
+import { reasoningKey, todoKey, toolKey, type IndexRow, type StepStatus, type TodoKeyItem } from "./fold";
 import { comparableResult, isForegroundNotice, noticeLook, readTaskNotice, rowResultText, TASK_NOTICE_TOOL, type ComparableResult } from "./notice";
 import { piNoticeStatus, readPiNotice } from "./pi-notice";
 import { extractApplyPatchEdits, isApplyPatchTool, normalizeToolCallDetail, resolveToolCallPresentation, withMetadataEditDiff } from "./presentation";
@@ -42,7 +42,7 @@ export const wireRowSchema = z.object({
   /** seqEnd when it differs from s (the entry was updated after it began). */
   e: z.number().int().nonnegative().optional(),
   at: z.number().nonnegative(),
-  k: z.enum(["r", "t", "b", "x"]),
+  k: z.enum(["r", "t", "d", "b", "x"]),
   key: z.string().max(400).optional(),
   st: z.enum(["running", "completed", "failed", "canceled"]).optional(),
   look: z.enum(LOOK_KEYS).optional(),
@@ -157,9 +157,52 @@ function isPlanInput(input: unknown): boolean {
   return Array.isArray(plan) && plan.every((step) => typeof (step as { step?: unknown } | null)?.step === "string");
 }
 
+function normalizeTodoItems(raw: unknown): TodoKeyItem[] | null {
+  if (!Array.isArray(raw)) return null;
+  const items: TodoKeyItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.text !== "string") continue;
+    items.push({
+      text: row.text,
+      completed: Boolean(row.completed),
+      ...(typeof row.id === "string" && row.id ? { id: row.id } : {}),
+      ...(typeof row.status === "string" && row.status ? { status: row.status } : {}),
+      ...(typeof row.activeForm === "string" && row.activeForm ? { activeForm: row.activeForm } : {}),
+    });
+  }
+  return items;
+}
+
+/**
+ * Mirrors Paseo's client reducer (`extractTaskEntriesFromToolCall` + `re()`): TodoWrite and update_plan tool calls
+ * arrive at the client's `todo` transformer as `{ text, completed }` items without `status`/`id`/`activeForm`.
+ */
+export function extractHostTaskItems(item: { name: string; detail?: { type?: unknown; input?: unknown } | null }): TodoKeyItem[] | null {
+  const name = item.name.trim().replace(/[.\s-]+/g, "_").toLowerCase();
+  const input = item.detail?.type === "unknown" ? item.detail.input : null;
+  if ((name === "todowrite" || name === "todo_write") && isTodoInput(input)) {
+    const todos = (input as { todos: Array<{ content: string; status: string; activeForm?: unknown }> }).todos;
+    return todos.map((entry) => {
+      const active = typeof entry.activeForm === "string" ? entry.activeForm.trim() : "";
+      const content = entry.content.trim();
+      const text = active || content;
+      return { text: text.length > 0 ? text : entry.content, completed: entry.status === "completed" };
+    });
+  }
+  if (name === "update_plan" && isPlanInput(input)) {
+    const plan = (input as { plan: Array<{ step: string; status?: unknown }> }).plan;
+    return plan
+      .map((entry) => ({ text: entry.step.trim(), completed: entry.status === "completed" }))
+      .filter((entry) => entry.text.length > 0);
+  }
+  return null;
+}
+
 /**
  * How Paseo 0.11.1 shows a tool call before any plugin sees it (`reduceTimelineToolCall`): task-list tools become the
- * native task rows (a boundary), Claude's TaskCreate/TaskUpdate/TaskList and unparsable Claude TodoWrite vanish (skip).
+ * native task rows (foldable as `todo`), Claude's TaskCreate/TaskUpdate/TaskList and unparsable Claude TodoWrite vanish (skip).
  * `provider` is the Agent's provider id. The host compares it with the literal built-in id "claude", so a custom provider
  * that extends claude is not special-cased by the host either; mirroring that keeps the fold index in step with what is
  * actually on screen. This is not a configuration default.
@@ -260,6 +303,10 @@ export function wireRowFromEntry(entry: unknown, rowResult?: (callId: string) =>
   if (type === "reasoning") {
     return typeof item.text === "string" ? { ...base, k: "r", key: reasoningKey(item.text) } : { ...base, k: "b", w: "reasoning" };
   }
+  if (type === "todo") {
+    const items = normalizeTodoItems(item.items);
+    return items ? { ...base, k: "d", key: todoKey(items), look: "plan", w: "todo" } : { ...base, k: "b", w: "todo" };
+  }
   if (type === "assistant_message" && typeof item.text === "string") return { ...base, k: "b", w: type, ln: textLines(item.text) };
   if (type !== "tool_call") return { ...base, k: "b", w: type.slice(0, 40) };
   const tool = item as unknown as ToolItem;
@@ -267,7 +314,10 @@ export function wireRowFromEntry(entry: unknown, rowResult?: (callId: string) =>
   const provider = typeof source.provider === "string" ? source.provider : "";
   const host = hostToolDisposition(provider, tool);
   if (host === "skip") return { ...base, k: "x", w: "hidden-tool" };
-  if (host === "task") return { ...base, k: "b", w: "task" };
+  if (host === "task") {
+    const items = extractHostTaskItems(tool);
+    return items ? { ...base, k: "d", key: todoKey(items), look: "plan", w: "task" } : { ...base, k: "b", w: "task" };
+  }
   const other = disclaimed(tool);
   if (other !== null) return { ...base, k: "b", w: other };
   const notice = readTaskNotice(tool);
@@ -369,7 +419,7 @@ export function wirePageFromEntries(
 /** Wire row → IndexRow (client). `turns`: the page's turn table. */
 export function indexRowFromWire(row: WireRow, turns?: readonly WireTurn[]): IndexRow {
   const turn = row.u !== undefined ? turns?.[row.u]?.id : undefined;
-  const kind = row.k === "r" ? "reasoning" : row.k === "t" ? "tool" : row.k === "x" ? "skip" : "boundary";
+  const kind = row.k === "r" ? "reasoning" : row.k === "t" ? "tool" : row.k === "d" ? "todo" : row.k === "x" ? "skip" : "boundary";
   return {
     seq: row.s,
     ...(row.e !== undefined ? { seqEnd: row.e } : {}),

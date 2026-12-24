@@ -2,7 +2,7 @@ import { t } from "./text";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import type { ChatDisplay, ExpansionMode } from "./settings";
-import { reasoningKey, toolKey } from "./fold";
+import { reasoningKey, todoKey, toolKey } from "./fold";
 import { noticeHeadline, noticeIcon, noticeLook, noticeTextZh, readTaskNotice } from "./notice";
 import { isPiNotice, piNoticeStatus, type PiNotice, type PiNoticeLook } from "./pi-notice";
 import {
@@ -16,8 +16,10 @@ import {
 
 export const REASONING_RENDERER_KIND = "vividly-reasoning";
 export const TOOL_CALL_RENDERER_KIND = "vividly-tool-call";
+export const TODO_RENDERER_KIND = "vividly-todo";
 export const REASONING_RENDERER_VERSION = 1;
 export const TOOL_CALL_RENDERER_VERSION = 1;
+export const TODO_RENDERER_VERSION = 1;
 
 export const reasoningItemDataSchema = z.object({
   text: z.string(),
@@ -177,6 +179,34 @@ export const foldItemDataSchema = z.object({
   lastOfTurn: z.boolean().optional(),
 });
 export type FoldItemData = z.output<typeof foldItemDataSchema>;
+
+export const todoItemDataSchema = z.object({
+  fold: z.string().optional(),
+  items: z.array(
+    z.object({
+      text: z.string(),
+      completed: z.boolean(),
+      status: z.enum(["pending", "in_progress", "completed"]).optional(),
+      activeForm: z.string().optional(),
+    }),
+  ),
+});
+export type TodoItemData = z.output<typeof todoItemDataSchema>;
+
+export function createTodoData(
+  item: Extract<AgentTimelineItem, { type: "todo" }>,
+  fold = todoKey(item.items),
+): TodoItemData {
+  return {
+    fold,
+    items: item.items.map((entry) => ({
+      text: entry.text,
+      completed: entry.completed,
+      ...(entry.status ? { status: entry.status } : {}),
+      ...(entry.activeForm ? { activeForm: entry.activeForm } : {}),
+    })),
+  };
+}
 
 export type ReasoningItemData = z.output<typeof reasoningItemDataSchema>;
 export type ToolCallItemData = z.output<typeof toolCallItemDataSchema>;

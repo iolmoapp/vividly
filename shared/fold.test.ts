@@ -11,6 +11,7 @@ import {
   reasoningKey,
   roleSignature,
   summarizeChanges,
+  todoKey,
   toolKey,
   type FoldOptions,
   type FoldRole,
@@ -21,6 +22,14 @@ import type { LookKey } from "./vivid-model";
 
 const boundary = (seq: number, what = "assistant_message", at = seq * 1000): IndexRow => ({ seq, at, kind: "boundary", what });
 const think = (seq: number, text = `思考 ${seq}`, at = seq * 1000): IndexRow => ({ seq, at, kind: "reasoning", key: reasoningKey(text) });
+const todo = (seq: number, label = `任务 ${seq}`, completed = false, at = seq * 1000): IndexRow => ({
+  seq,
+  at,
+  kind: "todo",
+  key: todoKey([{ text: label, completed }]),
+  look: "plan",
+  what: "todo",
+});
 const tool = (seq: number, status: StepStatus = "completed", look: LookKey = "shell", extra: Partial<IndexRow> = {}): IndexRow => ({
   seq,
   at: seq * 1000,
@@ -99,6 +108,30 @@ describe("planFolds: finished segments", () => {
       files: 0, added: 0, removed: 0, uncounted: 0, changed: [], fails: [], turn: null, lastOfTurn: false,
     });
     expect(summaryOf(roles, rows[5]!).counts).toEqual([["shell", 2], ["edit", 1]]);
+  });
+
+  it("folds interleaved todo updates into one continuous summary by default, and splits when foldTodos is false", () => {
+    const rows = [
+      boundary(1, "user_message"),
+      tool(2, "completed", "read"),
+      todo(3, "Step 1", false),
+      tool(4, "completed", "edit"),
+      todo(5, "Step 1", true),
+      tool(6, "completed", "shell"),
+      boundary(7, "assistant_message"),
+    ];
+    const folded = planFolds(rows, options());
+    expect(kinds(folded.roles, rows)).toEqual(["|", "fold", "hide", "hide", "hide", "hide", "|"]);
+    expect(folded.segments).toHaveLength(1);
+    expect(summaryOf(folded.roles, rows[1]!)).toMatchObject({
+      steps: 5,
+      hidden: 5,
+      counts: [["plan", 2], ["read", 1], ["edit", 1], ["shell", 1]],
+    });
+
+    const split = planFolds(rows, options({ foldTodos: false }));
+    expect(split.segments).toHaveLength(3);
+    expect(split.roles.size).toBe(0);
   });
 
   it("leaves a single row alone", () => {

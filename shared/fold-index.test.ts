@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fileId } from "./changes";
-import { reasoningKey } from "./fold";
+import { reasoningKey, todoKey } from "./fold";
 import {
   claimsToolCall,
   exceedsTextBudget,
@@ -40,7 +40,9 @@ describe("fold index rows", () => {
     expect(wireRowFromEntry(entry(1, { type: "user_message", text: "hi" }))).toEqual({ s: 1, at, k: "b", w: "user_message" });
     expect(wireRowFromEntry(entry(2, { type: "reasoning", text: "先读文件" }))).toEqual({ s: 2, at, k: "r", key: reasoningKey("先读文件") });
     expect(wireRowFromEntry(entry(3, { type: "plugin", pluginId: "paseo-bots", kind: "proposal" }))).toMatchObject({ k: "b", w: "plugin" });
-    expect(wireRowFromEntry(entry(4, { type: "todo", items: [] }))).toMatchObject({ k: "b", w: "todo" });
+    expect(wireRowFromEntry(entry(4, { type: "todo", items: [] }))).toEqual({
+      s: 4, at, k: "d", key: todoKey([]), look: "plan", w: "todo",
+    });
     expect(wireRowFromEntry({ item: { type: "assistant_message" } })).toBeNull();
     expect(wireRowFromEntry(entry(5, { type: "assistant_message", text: "x" }, "claude", "bogus"))).toMatchObject({ at: 0 });
   });
@@ -96,7 +98,13 @@ describe("fold index rows", () => {
     // Paseo compares the literal built-in id: a custom provider extending claude keeps these as ordinary tool rows.
     expect(hostToolDisposition("my-claude", { name: "TaskUpdate", detail: { type: "unknown", input: {} } })).toBeNull();
     expect(hostToolDisposition("my-claude", { name: "TodoWrite", detail: todos })).toBe("task");
-    expect(wireRowFromEntry(entry(10, call("TodoWrite", todos)))).toMatchObject({ k: "b", w: "task" });
+    expect(wireRowFromEntry(entry(10, call("TodoWrite", todos)))).toEqual({
+      s: 10, at, k: "d", key: todoKey([{ text: "补测试", completed: false }]), look: "plan", w: "task",
+    });
+    const planTool = { type: "unknown", input: { plan: [{ step: "a", status: "completed" }, { step: "b", status: "pending" }] } };
+    expect(wireRowFromEntry(entry(12, call("update_plan", planTool), "codex"))).toEqual({
+      s: 12, at, k: "d", key: todoKey([{ text: "a", completed: true }, { text: "b", completed: false }]), look: "plan", w: "task",
+    });
     expect(wireRowFromEntry(entry(11, call("TaskCreate", { type: "unknown", input: {} })))).toMatchObject({ k: "x" });
   });
 

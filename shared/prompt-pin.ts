@@ -19,13 +19,13 @@ const TEXT_LINES_PER_BLOCK = 8;
 const DEFAULT_TEXT_LINES = 2;
 
 /** How far the question is from `start` (the newest segment's first seq), in blocks (see above). */
-function blocksBetween(rows: readonly IndexRow[], from: number, start: number): number {
+function blocksBetween(rows: readonly IndexRow[], from: number, start: number, foldTodos = true): number {
   let blocks = 0;
   let inRun = false;
   for (let index = from; index < rows.length && rows[index]!.seq < start; index++) {
     const row = rows[index]!;
     if (row.kind === "skip") continue;
-    if (row.kind === "tool" || row.kind === "reasoning") {
+    if (row.kind === "tool" || row.kind === "reasoning" || (foldTodos && row.kind === "todo")) {
       if (!inRun) blocks += 1;
       inRun = true;
       continue;
@@ -56,7 +56,7 @@ export interface PromptPin {
  * Where to pin the latest question of an Agent, from its index rows (seq order) and fold plan; null for no pin.
  * `drawn` tells which keys Paseo has drawn; `hasOlder`: the index does not reach the start of the history.
  */
-export function promptPin(rows: readonly IndexRow[], plan: FoldPlan | null, options: { drawn: (key: string) => boolean; hasOlder: boolean }): PromptPin | null {
+export function promptPin(rows: readonly IndexRow[], plan: FoldPlan | null, options: { drawn: (key: string) => boolean; hasOlder: boolean; foldTodos?: boolean }): PromptPin | null {
   if (!plan || plan.segments.length === 0) return null;
   let promptIndex = -1;
   for (let index = rows.length - 1; index >= 0; index--) {
@@ -71,7 +71,7 @@ export function promptPin(rows: readonly IndexRow[], plan: FoldPlan | null, opti
   const segment = plan.segments.at(-1)!;
   const start = Number(segment.id);
   if (prompt && start <= prompt.seq) return null;
-  if (prompt && blocksBetween(rows, promptIndex + 1, start) < PIN_MIN_BLOCKS) return null;
+  if (prompt && blocksBetween(rows, promptIndex + 1, start, options.foldTodos ?? true) < PIN_MIN_BLOCKS) return null;
   for (const key of segment.keys) {
     const role = plan.roles.get(key);
     if (role?.kind === "hide" || !options.drawn(key)) continue;

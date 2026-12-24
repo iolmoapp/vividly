@@ -57,6 +57,7 @@ export interface SettingsActions {
     chatDisplay?: ChatDisplay;
     showLatestLive?: boolean;
     autoExpandErrors?: boolean;
+    foldTodos?: boolean;
   }): void;
   /** 0.8.0: the resident's running mark (client/vivid.tsx LoaderMark), so the previews use the fx chunk it loads. */
   LoaderMark?: ComponentType<{ kind: LoaderKind; size: number; color: string }>;
@@ -125,6 +126,7 @@ function ChatDisplayControls({ settings, actions }: { settings: ReadySettings; a
   const chatDisplay = settings.values.chatDisplay;
   const showLatestLive = settings.values.thoughtTailFollow;
   const autoExpandErrors = settings.values.autoExpandErrors;
+  const foldTodos = settings.values.foldTodos;
   const savedLines = settings.values.thoughtTailLines;
   const savedStr = savedLines === null ? "" : String(savedLines);
   const [draft, setDraft] = useState(savedStr);
@@ -169,6 +171,12 @@ function ChatDisplayControls({ settings, actions }: { settings: ReadySettings; a
       if (saved) actions.onFoldSettings({ autoExpandErrors: value });
     });
   };
+  const changeFoldTodos = (value: boolean) => {
+    if (value === foldTodos) return;
+    void settings.save({ ...settings.values, foldTodos: value }, settings.revision).then((saved) => {
+      if (saved) actions.onFoldSettings({ foldTodos: value });
+    });
+  };
   const changePin = (value: boolean) => {
     if (value === settings.values.pinPrompt) return;
     void settings.save({ ...settings.values, pinPrompt: value }, settings.revision);
@@ -208,6 +216,13 @@ function ChatDisplayControls({ settings, actions }: { settings: ReadySettings; a
           value={autoExpandErrors}
           disabled={settings.saving}
           onValueChange={changeAutoExpandErrors}
+        />
+        <SettingsSwitch
+          label={t("settings.foldTodos")}
+          hint={t("settings.foldTodosHint")}
+          value={foldTodos}
+          disabled={settings.saving}
+          onValueChange={changeFoldTodos}
         />
         <SettingsSwitch
           label={t("settings.pinThisTurnSPrompt")}

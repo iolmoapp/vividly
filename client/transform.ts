@@ -2,17 +2,20 @@ import { onTextChange } from "../shared/i18n";
 import type { PluginTimelineTransformResult } from "@getpaseo/plugin";
 import type { PluginTimelineTransformerContribution } from "@getpaseo/plugin/client";
 import type { ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
-import { HIDE, reasoningKey, toolKey, type FoldRole } from "../shared/fold";
+import { HIDE, reasoningKey, todoKey, toolKey, type FoldRole } from "../shared/fold";
 import { claimsToolCall } from "../shared/fold-index";
 import { comparableResult, isForegroundNotice, readTaskNotice, rowResultText, type ComparableResult } from "../shared/notice";
 import { isPiNotice } from "../shared/pi-notice";
 import {
   createReasoningData,
+  createTodoData,
   createToolCallData,
   FOLD_RENDERER_KIND,
   hasPiNoticeReader,
   setPiNoticePhase,
   setPiNoticeReader,
+  TODO_RENDERER_KIND,
+  TODO_RENDERER_VERSION,
   type PiNoticeReader,
   type PiNoticeReaderPhase,
   FOLD_RENDERER_VERSION,
@@ -26,6 +29,7 @@ import { foldRuntime } from "./fold-runtime";
 
 type ReasoningTransformer = PluginTimelineTransformerContribution<"reasoning">["transform"];
 type ToolCallTransformer = PluginTimelineTransformerContribution<"tool_call">["transform"];
+type TodoTransformer = PluginTimelineTransformerContribution<"todo">["transform"];
 type ToolCallItem = Extract<ToolCallTimelineItem, { type: "tool_call" }>;
 
 // 本地补丁：不再注册 todo 转换器，任务清单交还 Paseo。0.11 把 Claude Code 的 TodoWrite 变成
@@ -316,5 +320,48 @@ export function observeBoundary(input?: { item: { type: string; messageId?: stri
   return undefined;
 }
 
+/**
+ * Todo rows can be folded into surrounding step summaries when `foldTodos` is enabled:
+ * - hidden: returns `{ items: [] }` so task updates stay neatly tucked inside the summary bar;
+ * - shown (non-anchor when expanded, or not folded): returns `undefined` so Paseo keeps rendering its native diffed task events;
+ * - fold anchor: returns `[fold]` when collapsed, or `[fold, TodoRow]` when expanded as the very first step of a segment.
+ */
+const observedTodos = new Set<string>();
+export const transformTodo: TodoTransformer = ({ item, phase }) => {
+  const settings = foldRuntime.settings();
+  if (settings.scope !== "all" || !settings.foldTodos) {
+    observeBoundary({ item, phase });
+    return undefined;
+  }
+  const key = todoKey(item.items);
+  if (!observedTodos.has(key)) {
+    observedTodos.add(key);
+    if (observedTodos.size > MEMO_LIMIT) observedTodos.delete(observedTodos.values().next().value!);
+    foldRuntime.poke();
+  }
+  const role: FoldRole = foldRuntime.roleFor(key, false);
+  foldRuntime.markProjected(key, role);
+  if (role.kind === "hide") return { items: [] };
+  if (role.kind === "fold") {
+    const fold = {
+      type: "plugin" as const,
+      kind: FOLD_RENDERER_KIND,
+      version: FOLD_RENDERER_VERSION,
+      data: { ...role.summary, anchor: role.summary.anchor ?? key },
+    };
+    if (role.showAnchor || role.summary.expanded) {
+      const todoRow = {
+        type: "plugin" as const,
+        kind: TODO_RENDERER_KIND,
+        version: TODO_RENDERER_VERSION,
+        data: createTodoData(item, key),
+      };
+      return { items: [fold, todoRow] };
+    }
+    return { items: [fold] };
+  }
+  return undefined;
+};
+
 /** Item types Paseo 0.11.1 lets a transformer watch besides ours (it rejects "notification" and "plugin"; 0.13 accepts "notification", see index.client.tsx). */
-export const BOUNDARY_ITEM_TYPES = ["assistant_message", "user_message", "todo", "error", "compaction"] as const;
+export const BOUNDARY_ITEM_TYPES = ["assistant_message", "user_message", "error", "compaction"] as const;
