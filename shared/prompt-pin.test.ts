@@ -21,7 +21,7 @@ describe("where the question is pinned (grok-B2)", () => {
 
   it("pins the question above the newest stretch of activity once it is about a screen away", () => {
     const rows = [user(1, "t1"), ...rounds(2, "t1"), tool(8, "t1"), tool(9, "t1", "running")];
-    expect(pinOf(rows)).toEqual({ key: toolKey("call-8"), segment: "8", fold: false, promptSeq: 1, sameTurn: true, turn: "t1" });
+    expect(pinOf(rows)).toEqual({ key: toolKey("call-8"), segment: "2", fold: false, promptSeq: 1, sameTurn: true, turn: "t1" });
   });
 
   it("does not repeat a question that is still close", () => {
@@ -52,14 +52,18 @@ describe("where the question is pinned (grok-B2)", () => {
 
   it("goes above the summary row when the newest stretch is folded, and skips rows that are hidden or not drawn", () => {
     const done = [user(1, "t1"), ...rounds(2, "t1"), tool(8, "t1"), tool(9, "t1"), tool(10, "t1"), text(11, "t1")];
-    const folded = pinOf(done, { agentRunning: false });
+    // With replies folded together the single summary sits at the turn's first step, next to the question: no pin.
+    expect(pinOf(done, { agentRunning: false })).toBeNull();
+    // With cross-reply folding off (the old segmentation), the newest stretch keeps its own folded summary.
+    const folded = pinOf(done, { agentRunning: false, foldAcrossReplies: false });
     expect(folded).toMatchObject({ segment: "8", fold: true, promptSeq: 1 });
-    // The summary is drawn for the segment's anchor row.
-    const plan = planFolds(done, options({ agentRunning: false }));
+    const plan = planFolds(done, options({ agentRunning: false, foldAcrossReplies: false }));
     expect(plan.roles.get(folded!.key)?.kind).toBe("fold");
-    // A running stretch: its first row not drawn yet (Paseo has not projected it) → the next one.
+    // A running stretch: its first row not drawn yet (Paseo has not projected it) → the next one. Even in a merged
+    // segment, the pin sits on the newest visible stretch (after the last reply), not on the folded head of the turn.
     const running = [user(1), ...rounds(2), tool(8), tool(9, undefined, "running")];
-    expect(pinOf(running, {}, { drawn: (key) => key !== toolKey("call-8") })).toMatchObject({ key: toolKey("call-9"), segment: "8" });
+    expect(pinOf(running, {}, { drawn: (key) => key !== toolKey("call-8") })).toMatchObject({ key: toolKey("call-9"), segment: "2" });
+    expect(pinOf(running, { foldAcrossReplies: false }, { drawn: (key) => key !== toolKey("call-8") })).toMatchObject({ key: toolKey("call-9"), segment: "8" });
     expect(pinOf(running, {}, { drawn: () => false })).toBeNull();
   });
 

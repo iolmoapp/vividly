@@ -106,7 +106,10 @@ describe("client mobile bundle compatibility", () => {
     // foldFailed setting (403 782 → 404 636 bytes, +854 bytes): schema default and foldFromValues (shared/settings.ts),
     // earlier/done failed folding branches (shared/fold.ts), and runtime wiring (client/fold-runtime.ts).
     // Vividly budget: includes Forkly-safe per-agent summary resolution, errors-only auto-expand, 3-mode Chat display, and custom hex colors.
-    expect(Buffer.byteLength(bundle)).toBeLessThanOrEqual(416 * 1024);
+    // 416 → 420 KiB for folding thinking, tools and task updates across assistant reply paragraphs of one turn: the
+    // cross-reply segment flag and reply sealing (shared/fold.ts), the prompt pin's newest-stretch targeting
+    // (shared/prompt-pin.ts), and the foldAcrossReplies setting (shared/settings.ts, client/fold-runtime.ts).
+    expect(Buffer.byteLength(bundle)).toBeLessThanOrEqual(420 * 1024);
     expect(bundle).toContain("function ChangeStat");
     expect(bundle).toContain("function TurnTokens");
     expect(bundle).not.toMatch(/function (?:RunningLoader|LoaderFrame|FoldChanges|sparkleStops|shiftStops)\b/);

@@ -131,6 +131,42 @@ describe("timeline transforms with folding", () => {
     index.length = 0;
   });
 
+  it("folds thinking and tool rows across assistant reply paragraphs into one summary", async () => {
+    const a = call("across-a", { type: "shell", command: "one" });
+    const b = call("across-b", { type: "read", filePath: "src/a.ts" });
+    const thought = { type: "reasoning", text: "Across replies" } as const;
+    index.push(
+      { s: 1, at: 1000, k: "b", w: "user_message" },
+      { s: 2, at: 2000, k: "t", key: "t:across-a", st: "completed", look: "shell" },
+      { s: 3, at: 3000, k: "b", w: "assistant_message" },
+      { s: 4, at: 4000, k: "r", key: reasoningKey(thought.text) },
+      { s: 5, at: 5000, k: "b", w: "assistant_message" },
+      { s: 6, at: 6000, k: "t", key: "t:across-b", st: "completed", look: "read" },
+      { s: 7, at: 7000, k: "b", w: "assistant_message" },
+    );
+    // Projected once before the index arrives, so the summary anchors on the first step as on a live screen.
+    for (const item of [a, b]) expect(kindsOf(transformToolCall({ item, phase: "complete" }))).toEqual(["vividly-tool-call"]);
+    expect(kindsOf(transformReasoning({ item: thought, phase: "complete" }))).toEqual(["vividly-reasoning"]);
+    foldRuntime.acquire("agent-across");
+    try {
+      await advance(0);
+      const summary = transformToolCall({ item: a, phase: "complete" });
+      expect(kindsOf(summary)).toEqual(["vividly-fold"]);
+      expect(summary?.items[0]?.data).toMatchObject({ steps: 3, hidden: 3, expanded: false, counts: [["shell", 1], ["think", 1], ["read", 1]] });
+      expect(transformReasoning({ item: thought, phase: "complete" })).toEqual({ items: [] });
+      expect(transformToolCall({ item: b, phase: "complete" })).toEqual({ items: [] });
+
+      // Expanding brings every step of the turn back, across the reply paragraphs.
+      foldRuntime.toggle("agent-across", "2", true, "t:across-a");
+      expect(kindsOf(transformToolCall({ item: a, phase: "complete" }))).toEqual(["vividly-fold", "vividly-tool-call"]);
+      expect(kindsOf(transformReasoning({ item: thought, phase: "complete" }))).toEqual(["vividly-reasoning"]);
+      expect(kindsOf(transformToolCall({ item: b, phase: "complete" }))).toEqual(["vividly-tool-call"]);
+    } finally {
+      foldRuntime.release("agent-across");
+      index.length = 0;
+    }
+  });
+
   it("keeps failed segments closed by default, and emits only failed steps below the summary when autoExpandErrors is on", async () => {
     const a = call("err-a", { type: "shell", command: "step 1" });
     const b = { ...call("err-b", { type: "shell", command: "step 2" }), status: "failed" as const, error: "boom" };

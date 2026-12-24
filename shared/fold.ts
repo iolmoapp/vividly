@@ -11,6 +11,8 @@ import { COUNT_LABELS, isLookKey, type LookKey } from "./vivid-model";
  * 由本插件接管的连续思考行和工具行。
  * - 已结束的段（后面已有其他内容，或 Agent 已停下）全部完成后，折叠成一行摘要；点开后整段恢复。
  * - 运行中的段只留运行中、等你批准、失败的行和最近两行，前面完成的步骤收成一行「前面 N 步」。
+ * - 同一轮里夹在多段回复文字之间的思考、工具和任务更新不再切段（foldAcrossReplies，默认开）：整轮共用一条摘要，
+ *   停在第一步，回复文字仍按原位置显示。
  */
 
 export type StepStatus = "running" | "completed" | "failed" | "canceled";
@@ -24,10 +26,10 @@ export interface IndexRow {
   /** End time of the entry in ms (Paseo stamps merged entries with their last update). 0 when unknown. */
   at: number;
   /**
-   * reasoning / tool: rows this plugin may draw. boundary: anything else the user sees (text, cards, task rows…).
+   * reasoning / tool / todo: rows this plugin may fold. boundary: anything else the user sees (text, cards, plans…).
    * skip: entries Paseo never shows (Claude's TaskCreate/TaskUpdate…); they neither join nor split a segment.
    */
-  kind: "reasoning" | "tool" | "boundary" | "skip";
+  kind: "reasoning" | "tool" | "todo" | "boundary" | "skip";
   /** Fold key of reasoning/tool rows (see `toolKey`/`reasoningKey`). */
   key?: string;
   status?: StepStatus;
@@ -59,6 +61,10 @@ export interface FoldOptions {
   showLatestLive?: boolean;
   /** Keep runs with errors closed by default; when true, auto-expand only the failed steps below the summary bar. */
   autoExpandErrors?: boolean;
+  /** Fold native task-list / todo updates into step summaries instead of splitting segments (default true). */
+  foldTodos?: boolean;
+  /** Fold reasoning/tool/todo steps across assistant reply paragraphs of one turn into a single segment (default true). */
+  foldAcrossReplies?: boolean;
   /** The Agent's turn is running: the trailing segment is still growing. */
   agentRunning: boolean;
   /** The user's choice for a segment id; undefined = default (collapsed). */
@@ -199,6 +205,27 @@ export function reasoningKey(text: string): string {
   return `r:${text.length.toString(36)}:${hashText(sample)}`;
 }
 
+export interface TodoKeyItem {
+  text: string;
+  completed: boolean;
+  id?: string;
+  status?: string;
+  activeForm?: string;
+}
+
+/**
+ * Fold key of a task-list (`todo`) row: deterministic hash of its item snapshot so the daemon fold index and the client
+ * todo transformer agree on the exact key without an item id.
+ */
+export function todoKey(items: readonly TodoKeyItem[]): string {
+  const canonical = items
+    .map((item) => `${item.completed ? 1 : 0}\u001f${item.status ?? ""}\u001f${item.id ?? ""}\u001f${item.text}\u001f${item.activeForm ?? ""}`)
+    .join("\n");
+  const half = REASONING_KEY_SAMPLE / 2;
+  const sample = canonical.length <= REASONING_KEY_SAMPLE ? canonical : canonical.slice(0, half) + canonical.slice(-half);
+  return `d:${canonical.length.toString(36)}:${hashText(sample)}`;
+}
+
 /** Structural transform role signature (shared safely across forked chats with different timestamps/seqs/turns). */
 export function structuralSignature(role: FoldRole): string {
   if (role.kind === "hide") return "h";
@@ -249,11 +276,14 @@ interface Segment {
   preceded: boolean;
   /** Something follows the segment. */
   followed: boolean;
+  /** An assistant reply follows the segment's last step (a later step resets it: an internal reply leaves the run live). */
+  replyAfter: boolean;
 }
 
-function isMember(row: IndexRow, scope: FoldOptions["scope"]): boolean {
+function isMember(row: IndexRow, scope: FoldOptions["scope"], foldTodos: boolean): boolean {
   if (!row.key) return false;
   if (row.kind === "reasoning") return true;
+  if (row.kind === "todo") return scope === "all" && foldTodos;
   return row.kind === "tool" && scope === "all";
 }
 
@@ -334,12 +364,16 @@ function splitAtForeign(segment: Segment, options: FoldOptions, starts: Readonly
         startAt: index === 0 ? segment.startAt : starts.get(step.row.seq) ?? null,
         preceded: index > 0 || segment.preceded,
         followed: false,
+        replyAfter: false,
       };
       parts.push(current);
     }
     current.steps.push(step);
   }
-  if (current) current.followed = segment.followed;
+  if (current) {
+    current.followed = segment.followed;
+    current.replyAfter = segment.replyAfter;
+  }
   return parts.length > 0 ? parts : [segment];
 }
 
@@ -356,12 +390,20 @@ function segmentRows(rows: readonly IndexRow[], options: FoldOptions): Segment[]
     rows.map((row) => ({ seq: row.seq, seqEnd: row.seqEnd ?? row.seq, at: row.at, ...(row.turn !== undefined ? { turn: row.turn } : {}) })),
     options.turnStart,
   );
+  const foldTodos = options.foldTodos ?? true;
+  const foldAcrossReplies = options.foldAcrossReplies ?? true;
   const segments: Segment[] = [];
   let current: Segment | null = null;
   let preceded = !options.hasOlder;
   for (const row of rows) {
     if (row.kind === "skip") continue;
-    if (!isMember(row, options.scope)) {
+    if (!isMember(row, options.scope, foldTodos)) {
+      // Reply paragraphs stay on screen and belong to the turn's run: keep the segment open across them so all
+      // thinking, tool and task steps of the turn share one summary on its first step.
+      if (foldAcrossReplies && row.kind === "boundary" && row.what === "assistant_message" && current) {
+        current.replyAfter = true;
+        continue;
+      }
       preceded = true;
       if (current) {
         current.followed = true;
@@ -376,8 +418,8 @@ function segmentRows(rows: readonly IndexRow[], options: FoldOptions): Segment[]
     const step: Step = {
       row,
       key,
-      status: row.kind === "reasoning" ? "completed" : row.status ?? "completed",
-      look: row.kind === "reasoning" ? "think" : row.look ?? "other",
+      status: row.kind === "reasoning" || row.kind === "todo" ? "completed" : row.status ?? "completed",
+      look: row.kind === "reasoning" ? "think" : row.kind === "todo" ? "plan" : row.look ?? "other",
       merged,
       notice: Boolean(row.notice),
       ambiguous: (occurrences.get(key) ?? 0) > 1 || Boolean(options.contested?.(key)),
@@ -389,9 +431,11 @@ function segmentRows(rows: readonly IndexRow[], options: FoldOptions): Segment[]
       preceded = true;
     }
     if (!current) {
-      current = { steps: [], turn: row.turn, startAt: starts.get(row.seq) ?? null, preceded, followed: false };
+      current = { steps: [], turn: row.turn, startAt: starts.get(row.seq) ?? null, preceded, followed: false, replyAfter: false };
       segments.push(current);
     }
+    // A reply only follows the segment when no step comes after it: an internal reply leaves the run live.
+    current.replyAfter = false;
     current.steps.push(step);
   }
   return segments.flatMap((segment) => splitAtForeign(segment, options, starts));
@@ -436,7 +480,7 @@ export function planFolds(rows: readonly IndexRow[], options: FoldOptions): Fold
     for (const step of segment.steps) if (step.merged && !step.ambiguous) roles.set(step.key, HIDE);
     const foldable = segment.steps.filter((step) => !step.merged);
     const countable = foldable.filter((step) => !step.notice);
-    const sealed = segment.followed || !options.agentRunning;
+    const sealed = segment.followed || segment.replyAfter || !options.agentRunning;
     const running = !sealed || foldable.some((step) => step.status === "running" || isWaiting(step, options));
     const info: SegmentInfo = { id, keys: segment.steps.map((step) => step.key), sealed, running, mode: "open", anchor: null };
     infos.push(info);
@@ -463,7 +507,7 @@ export function planFolds(rows: readonly IndexRow[], options: FoldOptions): Fold
       // projects any of it, the summary stands for all of it; while a collapsed summary projected that way waits for the
       // rest of its segment (Paseo pages history newest-first, so a page boundary splits segments), it keeps doing so and
       // nothing needs projecting again. Otherwise it counts only projected rows.
-      const whole = segment.preceded && segment.followed;
+      const whole = segment.preceded && (segment.followed || segment.replyAfter);
       const ahead = whole && (!foldable.some(drawn) || Boolean(
         keptSummary && !keptSummary.expanded && keptSummary.steps === countable.filter((step) => !step.ambiguous).length,
       ));

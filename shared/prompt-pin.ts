@@ -19,13 +19,13 @@ const TEXT_LINES_PER_BLOCK = 8;
 const DEFAULT_TEXT_LINES = 2;
 
 /** How far the question is from `start` (the newest segment's first seq), in blocks (see above). */
-function blocksBetween(rows: readonly IndexRow[], from: number, start: number): number {
+function blocksBetween(rows: readonly IndexRow[], from: number, start: number, foldTodos = true): number {
   let blocks = 0;
   let inRun = false;
   for (let index = from; index < rows.length && rows[index]!.seq < start; index++) {
     const row = rows[index]!;
     if (row.kind === "skip") continue;
-    if (row.kind === "tool" || row.kind === "reasoning") {
+    if (row.kind === "tool" || row.kind === "reasoning" || (foldTodos && row.kind === "todo")) {
       if (!inRun) blocks += 1;
       inRun = true;
       continue;
@@ -56,7 +56,7 @@ export interface PromptPin {
  * Where to pin the latest question of an Agent, from its index rows (seq order) and fold plan; null for no pin.
  * `drawn` tells which keys Paseo has drawn; `hasOlder`: the index does not reach the start of the history.
  */
-export function promptPin(rows: readonly IndexRow[], plan: FoldPlan | null, options: { drawn: (key: string) => boolean; hasOlder: boolean }): PromptPin | null {
+export function promptPin(rows: readonly IndexRow[], plan: FoldPlan | null, options: { drawn: (key: string) => boolean; hasOlder: boolean; foldTodos?: boolean }): PromptPin | null {
   if (!plan || plan.segments.length === 0) return null;
   let promptIndex = -1;
   for (let index = rows.length - 1; index >= 0; index--) {
@@ -71,21 +71,51 @@ export function promptPin(rows: readonly IndexRow[], plan: FoldPlan | null, opti
   const segment = plan.segments.at(-1)!;
   const start = Number(segment.id);
   if (prompt && start <= prompt.seq) return null;
-  if (prompt && blocksBetween(rows, promptIndex + 1, start) < PIN_MIN_BLOCKS) return null;
-  for (const key of segment.keys) {
-    const role = plan.roles.get(key);
-    if (role?.kind === "hide" || !options.drawn(key)) continue;
-    const first = rows.find((row) => String(row.seq) === segment.id);
-    return {
-      key,
-      segment: segment.id,
-      fold: role?.kind === "fold",
-      promptSeq: prompt ? prompt.seq : null,
-      sameTurn: Boolean(prompt && first && prompt.turn !== undefined && prompt.turn === first.turn),
-      turn: first?.turn ?? null,
-    };
+  const first = rows.find((row) => String(row.seq) === segment.id);
+  const firstIndex = first ? rows.indexOf(first) : 0;
+  // A segment may now span reply paragraphs of one turn. Pin above the newest stretch of its activity: the steps
+  // after the last reply inside the segment (a trailing reply leaves the stretch as it is), falling back to the
+  // segment's first drawn step when everything newer is folded away.
+  const lastKey = segment.keys[segment.keys.length - 1];
+  let lastIndex = rows.length - 1;
+  for (let index = rows.length - 1; index >= firstIndex && lastKey !== undefined; index--) {
+    if (rows[index]!.key === lastKey) {
+      lastIndex = index;
+      break;
+    }
   }
-  return null;
+  let from = firstIndex;
+  for (let index = firstIndex; index <= lastIndex; index++) {
+    const row = rows[index]!;
+    if (row.kind === "boundary" && row.what === "assistant_message") from = index + 1;
+  }
+  const keys = new Set(segment.keys);
+  const eligible = (key: string) => plan.roles.get(key)?.kind !== "hide" && options.drawn(key);
+  let key: string | undefined;
+  for (let index = from; index <= lastIndex && key === undefined; index++) {
+    const candidate = rows[index]!.key;
+    if (candidate && keys.has(candidate) && eligible(candidate)) key = candidate;
+  }
+  if (key === undefined) {
+    for (const candidate of segment.keys) {
+      if (eligible(candidate)) {
+        key = candidate;
+        break;
+      }
+    }
+  }
+  if (key === undefined) return null;
+  const target = rows.find((row) => row.key === key);
+  if (prompt && blocksBetween(rows, promptIndex + 1, target ? target.seq : start, options.foldTodos ?? true) < PIN_MIN_BLOCKS) return null;
+  const role = plan.roles.get(key);
+  return {
+    key,
+    segment: segment.id,
+    fold: role?.kind === "fold",
+    promptSeq: prompt ? prompt.seq : null,
+    sameTurn: Boolean(prompt && first && prompt.turn !== undefined && prompt.turn === first.turn),
+    turn: first?.turn ?? null,
+  };
 }
 
 /** Whether two pins put the same question on the same row. */
