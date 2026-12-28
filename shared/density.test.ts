@@ -41,5 +41,24 @@ describe("row density", () => {
 
   it("returns stable objects so memoised styles survive re-renders", () => {
     expect(densityMetrics("compact", true)).toBe(densityMetrics("compact", true));
+    expect(densityMetrics("compact", false, false, true)).toBe(densityMetrics("compact", false, false, true));
+  });
+
+  it("uses positive margins on Paseo >=0.23.0 zero-gap work rows to preserve 4px/10px gaps without overlap", () => {
+    const compactDesktop = densityMetrics("compact", false, false, true);
+    const standardDesktop = densityMetrics("standard", false, false, true);
+    const compactPhone = densityMetrics("compact", true, true, true);
+    const standardPhone = densityMetrics("standard", true, true, true);
+
+    expect(compactDesktop).toMatchObject({ marginTop: 2, marginBottom: 2, tailMarginTop: 2 });
+    expect(standardDesktop).toMatchObject({ marginTop: 5, marginBottom: 5, tailMarginTop: 5 });
+    expect(compactDesktop.marginTop + compactDesktop.marginBottom).toBe(4);
+    expect(standardDesktop.marginTop + standardDesktop.marginBottom).toBe(10);
+    expect(compactPhone.rowMinHeight + compactPhone.marginTop + compactPhone.marginBottom).toBe(34);
+    expect(standardPhone.rowMinHeight + standardPhone.marginTop + standardPhone.marginBottom).toBe(42);
+    expect(compactDesktop.rowMinHeight + compactDesktop.marginTop + compactDesktop.marginBottom).toBe(28);
+    expect(standardDesktop.rowMinHeight + standardDesktop.marginTop + standardDesktop.marginBottom).toBe(40);
+    expect(compactPhone.tailMarginTop + compactPhone.marginBottom).toBe(4);
+    expect(standardPhone.tailMarginTop + standardPhone.marginBottom).toBe(10);
   });
 });

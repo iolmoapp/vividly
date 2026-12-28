@@ -530,20 +530,17 @@ export function ReasoningBody({
   );
 }
 
-export function ColorfulReasoning({
-  agentId,
-  item,
-  theme,
-  timestamp,
-  layout,
-}: PluginTimelineItemProps<ReasoningItemData>) {
+export function ColorfulReasoning(props: PluginTimelineItemProps<ReasoningItemData>) {
+  const { agentId, item, theme, timestamp, layout } = props;
   useI18n();
   const palette = usePalette(theme);
   const customColors = useCustomColors();
   const chatDisplay = useChatDisplay();
   const showLatestLive = useShowLatestLive();
   const autoExpandErrors = useAutoExpandErrors();
-  const metrics = densityMetrics(useDensity(), layout.compact, layout.platform !== "web");
+  // Paseo >=0.23.0 passes `openScreen` to timeline renderers and stacks plugin work rows with zero host gap.
+  const zeroHostGap = typeof (props as { openScreen?: unknown }).openScreen === "function";
+  const metrics = densityMetrics(useDensity(), layout.compact, layout.platform !== "web", zeroHostGap);
   const styles = useActivityStyles(theme, palette, metrics);
   const isStreaming = item.data.phase === "streaming";
   // 0.5.0: a streaming row's key changes with every chunk; the finished text's key is the one the index will know.
@@ -632,13 +629,8 @@ export function PiReaderRetry({ theme }: { theme: Theme }) {
   );
 }
 
-export function ColorfulToolCall({
-  agentId,
-  item,
-  theme,
-  timestamp,
-  layout,
-}: PluginTimelineItemProps<ToolCallItemData>) {
+export function ColorfulToolCall(props: PluginTimelineItemProps<ToolCallItemData>) {
+  const { agentId, item, theme, timestamp, layout } = props;
   useI18n();
   const { DetailBody } = useActivityDetails();
   const palette = usePalette(theme);
@@ -646,7 +638,9 @@ export function ColorfulToolCall({
   const chatDisplay = useChatDisplay();
   const showLatestLive = useShowLatestLive();
   const autoExpandErrors = useAutoExpandErrors();
-  const metrics = densityMetrics(useDensity(), layout.compact, layout.platform !== "web");
+  // Paseo >=0.23.0 passes `openScreen` to timeline renderers and stacks plugin work rows with zero host gap.
+  const zeroHostGap = typeof (props as { openScreen?: unknown }).openScreen === "function";
+  const metrics = densityMetrics(useDensity(), layout.compact, layout.platform !== "web", zeroHostGap);
   const styles = useActivityStyles(theme, palette, metrics);
   const isRunning = item.data.status === "running";
 

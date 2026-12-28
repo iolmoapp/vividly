@@ -30,30 +30,44 @@ export interface DensityMetrics {
 const cache = new Map<string, DensityMetrics>();
 
 /**
- * Visual gap between two plugin rows: 16 + marginTop + marginBottom → compact 4px, standard 10px. Stable objects per input.
- * `native`: the phone/tablet app, whose list cells may clip children at their bounds; rows there stay tall enough that the
- * negative margins only reach into their own empty edge.
+ * Visual gap between two plugin rows:
+ * - Paseo <=0.22.x (`zeroHostGap = false`): 16 + marginTop + marginBottom → compact 4px, standard 10px.
+ * - Paseo >=0.23.0 (`zeroHostGap = true`): Paseo stacks plugin-projected work rows with 0 gap, so margins are
+ *   positive (+2 / +5) to yield the exact same 4px compact / 10px standard spacing without row overlap.
+ * `native`: the phone/tablet app, whose list cells may clip children at their bounds; rows there stay tall enough that
+ * any negative margins on older hosts only reach into their own empty edge.
  */
-export function densityMetrics(density: Density, compactLayout: boolean, native = compactLayout): DensityMetrics {
-  const id = `${density}|${compactLayout ? 1 : 0}|${native ? 1 : 0}`;
+export function densityMetrics(
+  density: Density,
+  compactLayout: boolean,
+  native = compactLayout,
+  zeroHostGap = false,
+): DensityMetrics {
+  const id = `${density}|${compactLayout ? 1 : 0}|${native ? 1 : 0}|${zeroHostGap ? 1 : 0}`;
   const cached = cache.get(id);
   if (cached) return cached;
-  const metrics = computeMetrics(density, compactLayout, native);
+  const metrics = computeMetrics(density, compactLayout, native, zeroHostGap);
   cache.set(id, metrics);
   return metrics;
 }
 
-function computeMetrics(density: Density, compactLayout: boolean, native: boolean): DensityMetrics {
+function computeMetrics(
+  density: Density,
+  compactLayout: boolean,
+  native: boolean,
+  zeroHostGap: boolean,
+): DensityMetrics {
   const dense = density === "compact";
-  // Symmetric, and no deeper than the row's own empty edge (tile/text slack), so a native list cell that clips its
-  // children at the cell bounds cuts only whitespace.
-  const marginTop = dense ? -6 : -3;
-  const marginBottom = dense ? -6 : -3;
+  // Paseo >=0.23.0 stacks plugin-projected tool/thought/todo rows with 0 host gap; use positive margins directly.
+  // Older hosts (<=0.22.x) inject STREAM_ROW_GAP (16px) between plugin rows; pull into that gap symmetrically.
+  const hostGap = zeroHostGap ? 0 : STREAM_ROW_GAP;
+  const marginTop = zeroHostGap ? (dense ? 2 : 5) : dense ? -6 : -3;
+  const marginBottom = zeroHostGap ? (dense ? 2 : 5) : dense ? -6 : -3;
   return {
     dense,
     marginTop,
     marginBottom,
-    tailMarginTop: STREAM_ROW_GAP + marginTop,
+    tailMarginTop: hostGap + marginTop,
     rowMinHeight: dense ? (compactLayout || native ? 30 : 24) : compactLayout ? 32 : 30,
     rowPaddingVertical: dense ? 1 : 3,
     tile: dense ? 18 : 20,

@@ -159,7 +159,8 @@ function FoldChangeList({ agentId, theme, data, lineHeight, indent, customColors
  * 本地补丁：折叠摘要行。已结束的段：「12 步 · 思考 2 · 命令 5 · 读取 3 · 编辑 2 … 失败 1 · 1 分 20 秒 ✓ ›」；
  * 运行中的段：「前面 7 步 …」。点一下展开整段（Paseo 重新投影，被折叠的行回来），再点收起；选择在本次会话里记住。
  */
-export function FoldRow({ agentId, item, theme, layout, timestamp }: PluginTimelineItemProps<FoldItemData>) {
+export function FoldRow(props: PluginTimelineItemProps<FoldItemData>) {
+  const { agentId, item, theme, layout, timestamp } = props;
   useI18n();
   const anchorKey = item.data.anchor;
   const liveSummary = useFoldSummary(agentId, anchorKey);
@@ -167,7 +168,9 @@ export function FoldRow({ agentId, item, theme, layout, timestamp }: PluginTimel
   useFoldRow(agentId, anchorKey, undefined, timestamp);
   const palette = usePalette(theme);
   const customColors = useCustomColors();
-  const metrics = densityMetrics(useDensity(), layout.compact, layout.platform !== "web");
+  // Paseo >=0.23.0 passes `openScreen` to timeline renderers and stacks plugin work rows with zero host gap.
+  const zeroHostGap = typeof (props as { openScreen?: unknown }).openScreen === "function";
+  const metrics = densityMetrics(useDensity(), layout.compact, layout.platform !== "web", zeroHostGap);
   const done = data.mode === "done";
   const status: RowStatus = !done ? "running" : data.failed > 0 ? "failed" : data.canceled > 0 && data.canceled === data.steps ? "canceled" : "completed";
   const tileStatus: RowStatus = !done ? "running" : status;
