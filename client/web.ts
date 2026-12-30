@@ -135,7 +135,7 @@ export function scrollVividWebToTop(scrollEl: unknown): void {
 
 export function scrollVividWebMessageIntoView(
   scrollEl: unknown,
-  options: { readonly messageId: string | null; readonly promptText: string; readonly topInsetPx?: number },
+  options: { readonly messageId: string | null; readonly promptText: string },
 ): boolean {
   if (Platform.OS !== "web" || !scrollEl || typeof scrollEl !== "object") return false;
   const scroller = scrollEl as VividWebEl;
@@ -165,11 +165,18 @@ export function scrollVividWebMessageIntoView(
 
   const containerRect = scroller.getBoundingClientRect();
   const rowRect = target.getBoundingClientRect();
+  if (containerRect.height <= 0 || rowRect.height <= 0) return false;
   if (typeof scroller.scrollTop === "number") {
-    const inset = options.topInsetPx ?? 24;
-    const delta = rowRect.top - containerRect.top - inset;
-    const maxScroll = Math.max(0, (scroller.scrollHeight ?? 0) - (scroller.clientHeight ?? 0));
-    scroller.scrollTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + delta));
+    // Center normal messages vertically (matching Forkly up/down arrows); keep very tall messages near upper-middle.
+    const desiredTop =
+      rowRect.height > containerRect.height * 0.6
+        ? containerRect.top + containerRect.height * 0.25
+        : containerRect.top + (containerRect.height - rowRect.height) / 2;
+    const delta = rowRect.top - desiredTop;
+    if (Math.abs(delta) > 2) {
+      const maxScroll = Math.max(0, (scroller.scrollHeight ?? 0) - (scroller.clientHeight ?? 0));
+      scroller.scrollTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + delta));
+    }
   }
   return true;
 }

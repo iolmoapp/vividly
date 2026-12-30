@@ -121,6 +121,22 @@ export function jumpToUserPrompt(agentId: string, target: { readonly seq: number
     const messageId = foundInItems?.messageId ?? null;
 
     if (Platform.OS === "web") {
+      // If the row is already in the DOM, center directly without triggering Paseo's top-align settle loop.
+      const alignedNow = scrollVividWebMessageIntoView(handle.webScrollEl, {
+        messageId,
+        promptText: target.text,
+      });
+      if (alignedNow) {
+        for (const delay of [80, 200]) {
+          setTimeout(() => {
+            scrollVividWebMessageIntoView(handle.webScrollEl, {
+              messageId,
+              promptText: target.text,
+            });
+          }, delay);
+        }
+        return;
+      }
       if (messageId) {
         try {
           handle.revealLoadedMessage?.(messageId);
@@ -133,20 +149,18 @@ export function jumpToUserPrompt(agentId: string, target: { readonly seq: number
           // Ignore scrollToMessage errors.
         }
       }
-      const aligned = scrollVividWebMessageIntoView(handle.webScrollEl, {
+      const alignedAfter = scrollVividWebMessageIntoView(handle.webScrollEl, {
         messageId,
         promptText: target.text,
-        topInsetPx: 24,
       });
-      if (aligned) {
-        if (attempt === 0) {
+      if (alignedAfter) {
+        for (const delay of [100, 240, 400]) {
           setTimeout(() => {
             scrollVividWebMessageIntoView(handle.webScrollEl, {
               messageId,
               promptText: target.text,
-              topInsetPx: 24,
             });
-          }, 140);
+          }, delay);
         }
         return;
       }
@@ -170,38 +184,9 @@ export function jumpToUserPrompt(agentId: string, target: { readonly seq: number
       return;
     }
 
-    // Mobile (iOS / Android): use Paseo's cross-platform viewportRef.scrollToMessage first,
-    // then fall back to LegendList ref if unavailable.
+    // Mobile (iOS / Android): center directly via LegendList viewPosition: 0.5 (matching Forkly arrows)
+    // whenever the row is already present; fall back to Paseo's scrollToMessage only to reveal/load unmounted rows.
     const vp = handle.viewportRef?.current;
-    if (messageId && typeof vp?.scrollToMessage === "function") {
-      try {
-        handle.revealLoadedMessage?.(messageId);
-      } catch {
-        // Ignore reveal errors.
-      }
-      try {
-        vp.scrollToMessage(messageId);
-      } catch {
-        // Fall through to list ref.
-      }
-      const isVisible = handle.visibleMessageIds?.has ? handle.visibleMessageIds.has(messageId) : true;
-      if (attempt === 0 || !isVisible) {
-        setTimeout(() => {
-          try {
-            handle.revealLoadedMessage?.(messageId);
-          } catch {
-            // Ignore.
-          }
-          try {
-            handle.viewportRef?.current?.scrollToMessage?.(messageId);
-          } catch {
-            // Ignore.
-          }
-        }, 180);
-      }
-      return;
-    }
-
     const listRef = handle.nativeListRef;
     const data = handle.nativeListData;
     if (listRef && data.length > 0) {
@@ -240,7 +225,7 @@ export function jumpToUserPrompt(agentId: string, target: { readonly seq: number
         const jumpToRow = (idx: number) => {
           try {
             handle.nativeListRef?.cancelScroll?.();
-            handle.nativeListRef?.scrollToIndex?.({ index: idx, animated: false, viewPosition: 0.45 });
+            handle.nativeListRef?.scrollToIndex?.({ index: idx, animated: false, viewPosition: 0.5 });
           } catch {
             // Ignore scroll race.
           }
@@ -256,6 +241,21 @@ export function jumpToUserPrompt(agentId: string, target: { readonly seq: number
           }
         }
         return;
+      }
+    }
+
+    if (messageId && typeof vp?.scrollToMessage === "function") {
+      try {
+        handle.revealLoadedMessage?.(messageId);
+      } catch {
+        // Ignore reveal errors.
+      }
+      if (attempt === 0) {
+        try {
+          vp.scrollToMessage(messageId);
+        } catch {
+          // Ignore scrollToMessage errors.
+        }
       }
     }
     if (!foundInItems && historyPulls < 10) {
