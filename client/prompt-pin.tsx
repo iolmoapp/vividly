@@ -21,6 +21,7 @@ import type { DensityMetrics } from "./density";
 import { foldRuntime } from "./fold-runtime";
 import { aria, hue, isDarkTheme, toneColor, withAlpha } from "./kit";
 import { Enter } from "./motion";
+import { jumpToUserPrompt } from "./prompt-jump";
 
 /**
  * 0.6.0（grok-B2）：钉在最新一段活动上方的「本轮提问」。在哪一行上方由折叠运行时算（shared/prompt-pin.ts），
@@ -142,12 +143,16 @@ export function PinnedPrompt({ agentId, pin, theme, mode, metrics }: { agentId: 
     const moved = foldRuntime.pinMovedAt(agentId);
     return moved > 0 && Date.now() - moved < 3000;
   });
+  const handleJump = useCallback(() => {
+    if (!answer || answer.status !== "ok") return;
+    jumpToUserPrompt(agentId, { seq: pin.promptSeq ?? answer.seq, text: answer.text });
+  }, [agentId, answer, pin.promptSeq]);
   if (!answer || answer.status !== "ok" || !answer.text.trim()) return null;
-  return <PinnedPromptView title={pinTitle(pin, answer)} text={answer.text} truncated={answer.truncated} theme={theme} mode={mode} metrics={metrics} fresh={fresh} />;
+  return <PinnedPromptView title={pinTitle(pin, answer)} text={answer.text} truncated={answer.truncated} theme={theme} mode={mode} metrics={metrics} fresh={fresh} onJump={handleJump} />;
 }
 
 /** 「📌 本轮提问」, the question in three lines, 「展开全部」 when there is more, and a copy button. */
-export function PinnedPromptView({ title, text: raw, truncated, theme, mode, metrics, fresh = false }: {
+export function PinnedPromptView({ title, text: raw, truncated, theme, mode, metrics, fresh = false, onJump }: {
   title: string;
   text: string;
   truncated: boolean;
@@ -155,6 +160,7 @@ export function PinnedPromptView({ title, text: raw, truncated, theme, mode, met
   mode: string;
   metrics: DensityMetrics;
   fresh?: boolean;
+  onJump?: () => void;
 }) {
   useI18n();
   const [expanded, setExpanded] = useState(false);
@@ -198,11 +204,32 @@ export function PinnedPromptView({ title, text: raw, truncated, theme, mode, met
   const open = expanded && longer;
   return (
     <Enter active={fresh}>
-      <View style={styles.strip} onLayout={onLayout}>
+      <View style={styles.strip} onLayout={onLayout} {...({ dataSet: { vividPinnedPrompt: "1" } } as object)}>
         <View style={styles.header}>
-          <Icon name="Pin" size={12} color={colors.mark} />
-          <Text numberOfLines={1} style={styles.title}>{title}</Text>
-          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 4 }} />
+          {onJump ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={title}
+              onPress={onJump}
+              style={({ pressed }) => ({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                flex: 1,
+                minWidth: 0,
+                opacity: pressed ? 0.7 : 1,
+              })}
+            >
+              <Icon name="Pin" size={12} color={colors.mark} />
+              <Text numberOfLines={1} style={styles.title}>{title}</Text>
+            </Pressable>
+          ) : (
+            <>
+              <Icon name="Pin" size={12} color={colors.mark} />
+              <Text numberOfLines={1} style={styles.title}>{title}</Text>
+              <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 4 }} />
+            </>
+          )}
           <CopyButton value={raw} label={truncated ? t("ui.copyFirstCharacters", { title: title, count: MAX_PROMPT_CHARS }) : t("ui.copy", { label: title })} theme={theme} styles={styles.copy} />
         </View>
         {open ? (
@@ -216,9 +243,24 @@ export function PinnedPromptView({ title, text: raw, truncated, theme, mode, met
             </Pressable>
           </>
         ) : longer ? (
-          <Pressable accessibilityRole="button" accessibilityHint={t("ui.expandFullText")} {...aria({ expanded: false })} onPress={toggle} style={{ gap: 1 }}>
-            <Text numberOfLines={PIN_COLLAPSED_LINES} style={styles.body}>{text}</Text>
-            <Text style={styles.toggle}>{t("ui.expandAll")}</Text>
+          onJump ? (
+            <View style={{ gap: 2 }}>
+              <Pressable accessibilityRole="button" onPress={onJump} style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1 })}>
+                <Text numberOfLines={PIN_COLLAPSED_LINES} style={styles.body}>{text}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityHint={t("ui.expandFullText")} {...aria({ expanded: false })} onPress={toggle} hitSlop={6} style={{ alignSelf: "flex-start" }}>
+                <Text style={styles.toggle}>{t("ui.expandAll")}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable accessibilityRole="button" accessibilityHint={t("ui.expandFullText")} {...aria({ expanded: false })} onPress={toggle} style={{ gap: 1 }}>
+              <Text numberOfLines={PIN_COLLAPSED_LINES} style={styles.body}>{text}</Text>
+              <Text style={styles.toggle}>{t("ui.expandAll")}</Text>
+            </Pressable>
+          )
+        ) : onJump ? (
+          <Pressable accessibilityRole="button" onPress={onJump} style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1 })}>
+            <Text selectable style={styles.body}>{text}</Text>
           </Pressable>
         ) : (
           <Text selectable style={styles.body}>{text}</Text>

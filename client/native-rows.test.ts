@@ -302,6 +302,38 @@ describe("the pinned question on the phone apps (grok-B2)", () => {
     expect(body?.props).toMatchObject({ selectable: true });
     expect(body?.props.numberOfLines).toBeUndefined();
   });
+
+  it("jumps to the user prompt when clicking header or body with onJump, without nested buttons", () => {
+    let jumps = 0;
+    const onJump = () => {
+      jumps += 1;
+    };
+    const tree = render({
+      type: ui.PinnedPromptView,
+      props: {
+        title: "本轮提问",
+        text: ["第一行：先把失败的测试修好", "第二行：然后跑一遍全部测试", "第三行：最后更新 CHANGELOG", "第四行：不要改依赖"].join("\n"),
+        truncated: false,
+        theme,
+        mode: "vivid",
+        metrics: ui.densityMetrics("compact", true, true),
+        onJump,
+      },
+    });
+    const all = tree.flatMap(nodesOf);
+    const buttons = all.filter((node) => node.props.accessibilityRole === "button");
+    expect(buttons.length).toBe(4);
+    for (const button of buttons) {
+      expect(button.children.flatMap(nodesOf).some((inner) => inner !== button && inner.props.accessibilityRole === "button")).toBe(false);
+    }
+    const headerBtn = buttons.find((node) => textOf(node) === "本轮提问");
+    const bodyBtn = buttons.find((node) => textOf(node).startsWith("第一行"));
+    expect(headerBtn?.props.onPress).toBe(onJump);
+    expect(bodyBtn?.props.onPress).toBe(onJump);
+    (headerBtn!.props.onPress as () => void)();
+    (bodyBtn!.props.onPress as () => void)();
+    expect(jumps).toBe(2);
+  });
 });
 
 describe("a Pi notice drawn without its reader (0.6.0-local.5, codex-vivid-merge-F2)", () => {

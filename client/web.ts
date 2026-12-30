@@ -93,3 +93,83 @@ export function installColorfulFonts(): () => void {
     }
   };
 }
+
+interface VividWebRect {
+  readonly top: number;
+  readonly height: number;
+}
+
+interface VividWebEl {
+  textContent?: string | null;
+  scrollTop?: number;
+  scrollHeight?: number;
+  clientHeight?: number;
+  getAttribute?: (name: string) => string | null;
+  getBoundingClientRect?: () => VividWebRect;
+  querySelector?: (selector: string) => VividWebEl | null;
+  querySelectorAll?: (selector: string) => ArrayLike<VividWebEl>;
+}
+
+function escapeCssAttr(val: string): string {
+  return val.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+export function scheduleVividWebRaf(cb: () => void): () => void {
+  const g = globalThis as unknown as {
+    requestAnimationFrame?: (fn: () => void) => number;
+    cancelAnimationFrame?: (id: number) => void;
+  };
+  if (Platform.OS === "web" && typeof g.requestAnimationFrame === "function") {
+    const id = g.requestAnimationFrame(cb);
+    return () => g.cancelAnimationFrame?.(id);
+  }
+  const t = setTimeout(cb, 16);
+  return () => clearTimeout(t);
+}
+
+export function scrollVividWebToTop(scrollEl: unknown): void {
+  if (Platform.OS !== "web" || !scrollEl || typeof scrollEl !== "object") return;
+  const el = scrollEl as VividWebEl;
+  if (typeof el.scrollTop === "number") el.scrollTop = 0;
+}
+
+export function scrollVividWebMessageIntoView(
+  scrollEl: unknown,
+  options: { readonly messageId: string | null; readonly promptText: string; readonly topInsetPx?: number },
+): boolean {
+  if (Platform.OS !== "web" || !scrollEl || typeof scrollEl !== "object") return false;
+  const scroller = scrollEl as VividWebEl;
+  if (typeof scroller.getBoundingClientRect !== "function") return false;
+
+  let target: VividWebEl | null = null;
+  if (options.messageId && typeof scroller.querySelector === "function") {
+    target = scroller.querySelector(`[data-message-id="${escapeCssAttr(options.messageId)}"]`);
+  }
+  if (!target && options.promptText && typeof scroller.querySelectorAll === "function") {
+    const needle = options.promptText.trim().slice(0, 64).toLowerCase();
+    if (needle) {
+      const rows = scroller.querySelectorAll("[data-message-id], [data-history-row-id]");
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        const row = rows[i];
+        // Never match Vividly's own pinned-prompt card instead of the real user message row.
+        if (row?.querySelector?.('[data-vivid-pinned-prompt="1"]')) continue;
+        const content = row?.textContent?.trim().toLowerCase() ?? "";
+        if (content && content.includes(needle)) {
+          target = row ?? null;
+          break;
+        }
+      }
+    }
+  }
+  if (!target || typeof target.getBoundingClientRect !== "function") return false;
+
+  const containerRect = scroller.getBoundingClientRect();
+  const rowRect = target.getBoundingClientRect();
+  if (typeof scroller.scrollTop === "number") {
+    const inset = options.topInsetPx ?? 24;
+    const delta = rowRect.top - containerRect.top - inset;
+    const maxScroll = Math.max(0, (scroller.scrollHeight ?? 0) - (scroller.clientHeight ?? 0));
+    scroller.scrollTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + delta));
+  }
+  return true;
+}

@@ -23,6 +23,7 @@ import { foldRuntime } from "./client/fold-runtime";
 import { BOUNDARY_ITEM_TYPES, configurePiNotices, observeBoundary, transformReasoning, transformToolCall } from "./client/transform";
 import { isSettingsChange, setLiveTakeover, startTakeover, type TakeoverPart } from "./client/takeover";
 import { getReasoningBodySlotRegistry } from "./client/reasoning-slot";
+import { installVividlyPromptJump } from "./client/prompt-jump";
 import { installColorfulFonts } from "./client/web";
 import { foldIndexRpc } from "./shared/fold-index";
 import { activitySettings, DEFAULT_TAKEOVER, foldFromValues } from "./shared/settings";
@@ -97,6 +98,7 @@ export default function contribute(client: PluginClientContext) {
   const ReasoningRow = (props: any) => <ActivityDetailsContext.Provider value={details}><ColorfulReasoning {...props} /></ActivityDetailsContext.Provider>;
   const ToolRow = (props: any) => <ActivityDetailsContext.Provider value={details}><ColorfulToolCall {...props} /></ActivityDetailsContext.Provider>;
   const removeFonts = installColorfulFonts();
+  const removePromptJump = installVividlyPromptJump();
   client.addSettingsScreen({
     id: "display",
     title: t("boot.name"),
@@ -231,6 +233,7 @@ export default function contribute(client: PluginClientContext) {
     setPiNoticeReader(null);
     foldRuntime.configure(null);
     nudgeRegistration = null;
+    removePromptJump();
     removeFonts();
   };
 }
